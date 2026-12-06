@@ -245,6 +245,11 @@ class Servers(unittest.TestCase):
         self.assertIn("server = socketserver.ThreadingTCPServer(('127.0.0.1', PORT)", text)
         self.assertIn("socketserver.ThreadingTCPServer.daemon_threads = True", text)
 
+    def test_the_python_server_keeps_a_connection_for_the_next_request(self):   # D148
+        text = self.read("serve.py")
+        for words in ("protocol_version = 'HTTP/1.1'", "disable_nagle_algorithm = True", "timeout = 60"):
+            self.assertIn(words, text)
+
 
 class Pins(unittest.TestCase):
     def test_every_download_is_pinned_and_lands_in_app(self):
@@ -782,6 +787,33 @@ class Serving(unittest.TestCase):
                     self.assertEqual(status, 200)
                     self.assertEqual(body, (fresh / "app" / "worker.js").read_bytes())
                     self.assertLess(time.monotonic() - began, 15)
+
+    def test_each_server_answers_many_requests_on_one_connection(self):
+        """The page asks for 60 or so files each time Python starts. A server that closes the connection after each
+        answer makes the browser open a new one for every file, and on Windows a burst of new connections now and
+        then fails (net::ERR_NO_BUFFER_SPACE): Python then can't start until the page is reloaded. serve.py did so
+        until D148 (3 of 150 restarts after Cancel on Windows; Node.js and the HTTP/1.1 serve.py none of 150). Each
+        answer here must come on the same connection, and quickly: with Nagle's algorithm left on, every answer on an
+        open connection waits for a delayed ACK (about 40 ms on Linux, 200 ms on Windows)."""
+        import http.client
+        unpacked()
+        for name, command in servers():
+            with self.subTest(server=name), Served(command):
+                connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
+                try:
+                    began = time.monotonic()
+                    for n in range(100):
+                        # addressed to localhost, as the page is: serve.ps1 (Windows' HttpListener) answers 400 to any
+                        # other name; connected to 127.0.0.1, so that Windows doesn't try ::1 first
+                        connection.request("GET", "/toolchain/manifest.json", headers={"Host": f"localhost:{PORT}"})
+                        response = connection.getresponse()
+                        response.read()
+                        self.assertEqual(response.status, 200)
+                        self.assertFalse(response.will_close, f"{name} closed the connection after answer {n + 1}")
+                    took = time.monotonic() - began
+                    self.assertLess(took, 3, f"{name} took {took:.1f} s for 100 answers on one connection")
+                finally:
+                    connection.close()
 
     def test_each_server_serves_the_app_and_nothing_outside_it(self):
         fresh = unpacked()
