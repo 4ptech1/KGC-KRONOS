@@ -251,6 +251,9 @@ label.
 Known: task_04 is bigger than a TASK should be: 48 OP lines (the validator warns above 40) and 107
 lines of VBA (rule 9: about 60); accepted for now, revisit in March.
 
+The checks pass on Windows too (D146, 6 Dec 2026: Boss's PC, Python 3.11 from python.org). On Windows, `vclc all` writes
+`dist/*.bas` with Windows line endings: Git sees the same content, and `git restore dist` clears `git status`.
+
 Known gaps of KRONOS Offline version 6 on the real samples (21 Nov 2026, D125, `docs/known-gaps.md`): a recipe that writes over a
 formula gives no warning; the look-alike WPS form doesn't match the real forms' rows; a Word marker inside a table cell is
 accepted by the check and refused by the fill; a Word recipe counts tables by position. Recorded, not fixed: Boss will say go.

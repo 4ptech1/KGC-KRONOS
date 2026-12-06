@@ -85,7 +85,7 @@ def appendices():
               fenced(read("vba/ForgeLib.bas"), "vba"), "",
               "## Appendix G: the brief, the plans and the language designs", "",
               "CLAUDE.md (the brief Claude Code reads first), the plans, then every VEP, newest first.", ""]
-    designs = sorted((str(p.relative_to(ROOT)) for p in ROOT.glob(DESIGNS)), reverse=True)
+    designs = sorted((p.relative_to(ROOT).as_posix() for p in ROOT.glob(DESIGNS)), reverse=True)   # docs/..., also on Windows (D146)
     for path in PLANS + designs + FINDINGS:
         parts += [f"### `{path}`", "", shifted(read(path), by=3), ""]
     return "\n".join(parts).rstrip() + "\n"
@@ -110,7 +110,7 @@ def main(argv):
             return 1
         print(f"{CONTEXT.relative_to(ROOT)} is up to date ({size:,} bytes)")
         return 0
-    CONTEXT.write_text(text, encoding="utf-8")
+    CONTEXT.write_text(text, encoding="utf-8", newline="\n")   # the same bytes on Windows (D146)
     print(f"wrote {CONTEXT.relative_to(ROOT)} ({size:,} bytes)")
     return 0
 
