@@ -4,14 +4,32 @@ import os, subprocess, sys, time, random, tempfile
 from playwright.sync_api import sync_playwright
 
 root, server, runs = sys.argv[1], sys.argv[2], int(sys.argv[3])
-cmd = {"py": [sys.executable, os.path.join("server", "serve.py")], "mjs": ["node", os.path.join("server", "serve.mjs")]}[server]
+if server == "py11":   # the same server, but HTTP/1.1 with keep-alive: the browser reuses connections
+    src = open(os.path.join(root, "server", "serve.py"), encoding="utf-8").read()
+    marker = "class Handler(http.server.SimpleHTTPRequestHandler):\n"
+    assert marker in src
+    src = src.replace(marker, marker + "    protocol_version = 'HTTP/1.1'\n    timeout = 30\n")
+    open(os.path.join(root, "server", "serve_keepalive.py"), "w", encoding="utf-8").write(src)
+cmd = {"py": [sys.executable, os.path.join("server", "serve.py")],
+       "py11": [sys.executable, os.path.join("server", "serve_keepalive.py")],
+       "mjs": ["node", os.path.join("server", "serve.mjs")]}[server]
 log = tempfile.TemporaryFile()
 proc = subprocess.Popen(cmd, cwd=root, stdout=log, stderr=subprocess.STDOUT,
                         env=dict(os.environ, BROWSER="true", PYTHONUNBUFFERED="1"))
-time.sleep(2)
+import socket
+for _ in range(300):   # wait until the server answers (node can take a few seconds the first time)
+    try:
+        socket.create_connection(("127.0.0.1", 5181), timeout=1).close(); break
+    except OSError:
+        if proc.poll() is not None: break
+        time.sleep(0.1)
+else:
+    raise SystemExit("the server did not start")
+print("server:", cmd, flush=True)
 delays = [0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.9, 1.3, 1.8]
 stuck = 0
 times = []
+all_events = []
 try:
     with sync_playwright() as p:
         kw = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {}
@@ -51,6 +69,7 @@ try:
                 for url, t in pending.values():
                     print(f"    {url} (asked at {t:.2f}s)", flush=True)
                 print("  what happened after Cancel:\n" + "\n".join(events), flush=True)
+            all_events.extend(events)
             ctx.close()
         b.close()
 finally:
@@ -58,6 +77,6 @@ finally:
     log.seek(0); out = log.read().decode("utf-8", "replace")
     if times:
         times.sort(); print(f"fresh starts: {len(times)}, median {times[len(times)//2]:.1f}s, slowest {times[-1]:.1f}s")
-    print(f"STUCK {stuck} of {runs} ({server})")
+    print(f"STUCK {stuck} of {runs} ({server})"); print("ERR_NO_BUFFER_SPACE seen:", sum("NO_BUFFER" in e for e in all_events))
     print("--- server said (last 3000 chars):"); print(out[-3000:])
 sys.exit(1 if stuck else 0)

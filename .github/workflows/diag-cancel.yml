@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: [py, mjs]
+        server: [py, py11, mjs]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
