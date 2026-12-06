@@ -17,8 +17,8 @@ new PC arrives in March 2027.
 > 7 billion parameters) tuned with LoRA on our data and run in 4-bit, offline, on the new PC. No giant model is trimmed.
 
 What the model learns from is still ours (D25): in-house data only. Since D70,
-in-house also covers a spec that ChatGPT Codex wrote through the KGC KRONOS app and the toolchain
-proved; Codex writes data, never part of the model.
+in-house also covers a spec that the AI behind the KGC KRONOS app wrote and the toolchain proved (Claude Code
+since D147, ChatGPT Codex before it); that AI writes data, never part of the model.
 
 Why:
 - The compiler already turns VCL into VBA without mistakes. A model doing the same job could
@@ -39,7 +39,7 @@ Why:
 ## The flow
 
 The KGC KRONOS desktop app (`docs/kronos-app.md`, D68) is where this flow lives. Until our model
-is ready, ChatGPT Codex writes the VCL behind the same window; from March 2027 our model takes its
+is ready, Claude Code writes the VCL behind the same window (D147); from March 2027 our model takes its
 place.
 
 ```text
@@ -49,7 +49,7 @@ Boss types a task in plain English (in the KRONOS window)
   -> the compiler writes the VBA (ForgeLib calls, lint-clean)
   -> Boss pastes it into Excel
 No try passes  -> repair mode, with the error messages
-Still failing  -> the task goes to Claude (the Orchestrator), Codex or Boss
+Still failing  -> the task goes to Claude (the Orchestrator, or Claude Code through KRONOS) or Boss
 ```
 
 ## How VCL's structure helps
@@ -89,8 +89,9 @@ every check updated together. None starts before the MVP is done.
 - **Paraphrases:** the same task written several ways, by Claude through our pipeline, so the
   model learns how Boss words things.
 - **Repairs:** made automatically from mutants and the errors they cause, in large numbers.
-- **Codex through KRONOS (D70):** a spec ChatGPT Codex wrote for a request typed into the KRONOS
-  app, once it passes every corpus gate, marked `"source": "codex via KRONOS"`. While the repo is
+- **Claude Code through KRONOS (D70, D147):** a spec Claude Code wrote for a request typed into the KRONOS
+  app, once it passes every corpus gate, marked `"source": "claude via KRONOS"` (before D147 the writer was
+  ChatGPT Codex, `"codex via KRONOS"`). While the repo is
   public, only practice requests with invented data, added through a reviewed PR. From March 2027
   KRONOS lives on the new PC's 300 GB (D91): real requests and their proven recipes may become
   training data there, in `KRONOS\train\data`, never on GitHub, and a model trained on them never
@@ -111,7 +112,7 @@ proven specs; paraphrases and mutants help multiply them.
 | B | Before March (cloud) | Grow VCL from the NOTE count; grow the data to thousands of proven specs |
 | C | March 2027 (new PC) | Two candidates, English -> VCL with grammar-constrained output, scored on the benchmark (D102): A, a tokenizer and a model trained from zero (up to about 350 million parameters); B, a small open-weight model tuned with LoRA (up to about 7 billion) |
 | D | After C | Add repair. The model is used only when it passes enough benchmark tasks; Claude stays the Orchestrator until then |
-| E | From item 5 (now) | Daily use: the KGC KRONOS desktop app (`docs/kronos-app.md`, D68). Boss types a task and gets proven VBA; Codex writes the VCL until our model passes the benchmark |
+| E | From item 5 (now) | Daily use: the KGC KRONOS desktop app (`docs/kronos-app.md`, D68). Boss types a task and gets proven VBA; Claude Code writes the VCL until our model passes the benchmark (D147) |
 
 Stages A and B fit today's rules (no training before March), and they make the data valuable
 even if the model takes longer than planned.
@@ -127,7 +128,8 @@ into the 30 GB kept free.
 Boss, 21 Nov 2026: "trim, translate, etc. an open source AI model for KRONOS so that it is capable of translating user
 request to VCL and asking Codex to recheck if VCL is correct." His answers: shrink the file, not a big model cut down;
 tune it for mechanical engineering and welding work, without what KRONOS doesn't need; its job is English to VCL; Codex
-checks the meaning, as an option; prepare now, train in March 2027.
+checks the meaning, as an option; prepare now, train in March 2027. (Since D147 Claude Code does Codex's part
+here: the meaning check below is Claude's.)
 
 **The base model.** Qwen2.5-Coder-7B-Instruct is the main candidate and Qwen2.5-Coder-1.5B-Instruct the fast one; the
 benchmark picks. Both are Apache 2.0 today; not every size in that family is, so each file's licence, model card and
@@ -150,24 +152,24 @@ the way the paraphrases are (D104). No downloaded welding or engineering dataset
 are never trained on (D106). From March, Boss's real proven runs join the data on the new PC (D91).
 
 **The meaning check.** The toolchain proves a recipe parses, type-checks, passes its TESTs and touches only what it
-says. It can't prove the recipe does what the person meant. So, as an option, after the proof KRONOS asks Codex: here
-is the request, here is the proven recipe and what it changes; do they match? Codex answers in a fixed format, MATCH
+says. It can't prove the recipe does what the person meant. So, as an option, after the proof KRONOS asks Claude: here
+is the request, here is the proven recipe and what it changes; do they match? Claude answers in a fixed format, MATCH
 or MISMATCH with its reasons, and Review shows the answer. Rules:
 - It runs only on a recipe the toolchain has already proven. A MATCH never lets an unproven recipe through, and a
   MISMATCH never changes a recipe by itself: the person decides, or sends it back for a new try.
-- It sends what already goes to Codex, the request and a recipe, and never a file (D69).
-- KRONOS works without it: no Codex, no check, and Review says so.
-- In KRONOS.exe it is a call through the Codex CLI, as the writing step is. In KRONOS Offline it is a text to copy
+- It sends what already goes to Claude, the request and a recipe, and never a file (D69).
+- KRONOS works without it: no Claude Code, no check, and Review says so.
+- In KRONOS.exe it is a call through the Claude Code CLI, as the writing step is. In KRONOS Offline it is a text to copy
   into the AI chat and a box to paste the answer (version 9).
-- Today Codex checks recipes Codex wrote. From March it checks our model's.
+- Today Claude checks recipes Claude wrote. From March it checks our model's.
 
 **The checker is scored too.** The data generator's contrast examples (D103) are recipes that are valid but mean the
-wrong thing. The benchmark counts how many of them Codex's check catches, and how often it wrongly says MISMATCH to a
+wrong thing. The benchmark counts how many of them Claude's check catches, and how often it wrongly says MISMATCH to a
 right recipe. That tells us how far a MATCH can be trusted.
 
 **Before March, in the cloud (one PR each; nothing is downloaded and no model is run):**
 1. this design;
-2. the benchmark, `vclc bench` (Stage A Phase 8, Boss's step 7), with today's Codex as the baseline, then the
+2. the benchmark, `vclc bench` (Stage A Phase 8, Boss's step 7), with Claude as the baseline (D136), then the
    checker's score;
 3. the meaning check in KRONOS.exe (`kronos_engine.py`, `kronos_ai.py`, Review in `app/`), tested with the fake AI;
 4. the meaning check in KRONOS Offline, as part of version 9;
@@ -178,11 +180,11 @@ right recipe. That tells us how far a MATCH can be trusted.
    possible without a card, never run). The first run in March is the script's `--smoke` option.
 
 **In March, on the new PC:** download the base models (IT), tune them, score them beside candidate A on the benchmark,
-and use the best only once it passes. Until then, and whenever it fails, Codex stays the writer.
+and use the best only once it passes. Until then, and whenever it fails, Claude Code stays the writer (D147).
 
 ## What doesn't change
 
-- D25: everything the model learns from is ours; no outside data or retrieval. D70 only adds proven Codex specs to
+- D25: everything the model learns from is ours; no outside data or retrieval. D70 only adds specs the KRONOS app's AI wrote and the toolchain proved to
   what counts as in-house data, and D102 only allows a small open model's weights as a starting point.
 - The compiler and ForgeLib stay the core, and the reference for what VBA a spec means.
 - Running anything in Excel stays optional and never blocks work.

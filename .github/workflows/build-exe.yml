@@ -4,14 +4,15 @@ name: Build KRONOS.exe
 # the exe runs its own --self-test (a practice request through all four steps, every dialog and a corpus
 # candidate, with the practice AI). A pull request that changes what goes into the exe builds it as a check; a
 # manual run with "release" ticked, from main, publishes it as a GitHub Release for Boss to download.
-# The codex-check job (D80) runs KRONOS's Codex adapter on Windows against a stand-in process tree and against the
-# real Codex CLI, installed with npm as on Boss's PC and signed out (no account; nothing is sent to OpenAI).
+# The claude-check job (D147, as D80 did for Codex) runs KRONOS's Claude Code adapter on Windows against a stand-in
+# process tree and against the real Claude Code CLI, installed with npm as on Boss's PC and signed out (no account;
+# nothing is sent to Anthropic).
 
 on:
   pull_request:
     paths:
       - "app/**"
-      - "tests/test_codex_*.py"
+      - "tests/test_claude_*.py"
       - "compiler/**"
       - "vcl/**"
       - "vba/**"
@@ -22,7 +23,7 @@ on:
     branches: [main]
     paths:
       - "app/**"
-      - "tests/test_codex_*.py"
+      - "tests/test_claude_*.py"
       - "compiler/**"
       - "vcl/**"
       - "vba/**"
@@ -84,7 +85,7 @@ jobs:
             dist/KRONOS.exe.sha256.txt
           if-no-files-found: error
 
-  codex-check:
+  claude-check:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -94,22 +95,22 @@ jobs:
           python-version: "3.11"
       - name: Install the pinned dependencies
         run: python -m pip install --require-hashes -r requirements.txt
-      - name: Install the Codex CLI (the version KRONOS was checked with, D80)
+      - name: Install the Claude Code CLI (the version KRONOS was checked with, D147)
         run: |
           node --version
-          npm install --global @openai/codex@0.166.0
-      - name: The Codex adapter against a stand-in process tree (codex.cmd, then two processes)
-        run: python -m unittest tests.test_codex_process -v
-      - name: KRONOS against the real Codex CLI, signed out
+          npm install --global @anthropic-ai/claude-code@2.1.337
+      - name: The Claude Code adapter against a stand-in process tree (claude.cmd, then two processes)
+        run: python -m unittest tests.test_claude_process -v
+      - name: KRONOS against the real Claude Code CLI, signed out
         env:
-          KRONOS_LIVE_CODEX: "1"
+          KRONOS_LIVE_CLAUDE: "1"
         run: |
-          codex --version
-          python -m unittest tests.test_codex_live -v
+          claude --version
+          python -m unittest tests.test_claude_live -v
 
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
-    needs: [build, codex-check]
+    needs: [build, claude-check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -135,7 +136,7 @@ jobs:
           - SHA-256: \`${sha}\`
           - It was built by GitHub Actions from commit ${GITHUB_SHA} and passed its own self-test before this release.
           - KRONOS never opens, changes or runs your workbooks, and the app itself makes no network connection: the
-            request goes out only through the Codex CLI you install and sign in to yourself.
+            request goes out only through the Claude Code CLI you install and sign in to yourself.
           NOTES
           gh release create "kronos-v${VERSION}" out/KRONOS.exe out/KRONOS.exe.sha256.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "KGC KRONOS ${VERSION}" --notes-file notes.md

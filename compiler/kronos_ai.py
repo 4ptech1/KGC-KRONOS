@@ -1,32 +1,37 @@
-"""The AI adapters of the KGC KRONOS engine (item 5 Phase 1, D68, D72).
+"""The AI adapters of the KGC KRONOS engine (item 5 Phase 1, D68, D72; Claude Code since D147).
 
 Each adapter answers one question: ask(conversation) -> the AI's reply text. A conversation is a
 list of {"role": "user" | "assistant", "text": ...}, oldest first, and every call sends all of
 it, so nothing depends on the AI remembering an earlier call.
 
-  FakeAI   the tests' AI: replies from a script, and keeps every conversation it was sent
-  CodexAI  the Codex CLI (`codex exec`), signed in with the person's ChatGPT account
+  FakeAI    the tests' AI: replies from a script, and keeps every conversation it was sent
+  ClaudeAI  the Claude Code CLI (`claude -p`), signed in with the person's Claude account
 
-Codex gets the Orchestrator prompt and the conversation as one message on stdin: the prompt is
-about 48 KB, too long for a Windows command line and, as far as we know, longer than the 32 KiB
-of AGENTS.md that Codex reads (D72). It runs in an empty working folder of KRONOS's data folder
-with the read-only sandbox; its last message comes back through --output-last-message, and
---ephemeral keeps Codex from storing its own copy of the conversation (KRONOS keeps the run). The
-command line is a setting, because Codex's flags may change.
+Claude Code gets the Orchestrator prompt and the conversation as one message on stdin: the prompt is
+about 48 KB, too long for a Windows command line. It runs in an empty working folder of KRONOS's data
+folder with no tools at all (`--tools ""`), so it can only answer in text; `--safe-mode` and
+`--strict-mcp-config` leave out the person's own CLAUDE.md files, plugins, hooks and MCP servers, so
+every PC gets the same answer; `--no-session-persistence` keeps Claude Code from storing its own copy
+of the conversation (KRONOS keeps the run); `--permission-prompts none` refuses anything that would
+ask. The reply comes back on stdout as stream-json: one JSON object a line, the last of type "result".
+The command line is a setting, because Claude Code's flags may change.
 
-Checked against the real Codex CLI 0.166.0 (D80): every flag is in `codex exec --help`, and `-`
-reads the message from stdin. Two things it does that KRONOS must handle:
-  - Signed out, `codex exec` does not stop: it tries to reach OpenAI anyway. `codex login status`
-    answers at once and offline ("Not logged in", exit code 1), so KRONOS asks it first.
-  - When it can't reach OpenAI (no network, or a firewall or proxy blocks it), it retries five
-    times, prints "Reconnecting... waiting for network" and then waits for ever. KRONOS reads
-    Codex's messages as they come and stops it at that line, instead of waiting out the time limit.
-On Windows the npm install starts Codex as codex.cmd, which starts node, which starts codex.exe:
-stopping Codex means stopping that whole tree (taskkill /T), or codex.exe keeps running.
+Checked against the real Claude Code CLI 2.1.337 on Windows (D147): every flag is in `claude --help`,
+and the prompt on stdin works. What it does that KRONOS must handle:
+  - Signed out, it stops at once (exit code 1, a "result" that says "Not logged in"), and
+    `claude auth status` answers at once in JSON ("loggedIn": false, exit code 1), so KRONOS asks first.
+  - When it can't reach Anthropic (no network, or a firewall or proxy blocks it), it retries up to ten
+    times for minutes and prints nothing in the single-result JSON. In stream-json it reports each try
+    at once, {"type": "system", "subtype": "api_retry", "error_status": null}: a retry with no HTTP
+    status means no connection at all, so KRONOS stops it at the first one (1.6 s in the test).
+On Windows the npm install starts Claude Code as claude.cmd, which starts claude.exe: stopping it means
+stopping that whole tree (taskkill /T), or claude.exe keeps running. KRONOS stops only the process it
+started, by its number, never by name: the Claude desktop app runs programs called claude.exe too.
 
 Both adapters can be cancelled from another thread (the window's Cancel, D74): cancel() stops the
 call in progress, which then raises AiError("cancelled"), and reset() makes the adapter ready again.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -71,27 +76,21 @@ class FakeAI:
         self.cancel_event.clear()
 
 
-AGENTS_MD = """# KGC KRONOS working folder
-
-This folder is empty on purpose. Run no commands and create or change no files: KRONOS needs
-only the text of your last message. Everything you need is in the message itself.
-"""
-
-# {out} is the file Codex writes its last message to; "-" reads the message from stdin.
-CODEX_COMMAND = ["codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
-                 "--output-last-message", "{out}", "-"]
+# The message goes in on stdin; the reply comes back on stdout as stream-json (checked against 2.1.337, D147).
+CLAUDE_COMMAND = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--tools", "",
+                  "--no-session-persistence", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands",
+                  "--permission-prompts", "none"]
 PING_MESSAGE = "Reply with the single word OK. Do nothing else."
-CHECK_TIMEOUT = 30   # seconds: `codex exec --help` answers at once, so a slow one is a problem to report
-CODEX_TIMEOUT = 300   # seconds: a spec of about 50 lines can take Codex a few minutes
-CREATE_NO_WINDOW = 0x08000000   # Windows: the Codex process opens no console window
-NOT_SIGNED_IN = "not logged in"   # what `codex login status` says when nobody is signed in (0.166.0)
-OFFLINE = b"waiting for network"   # Codex's line once its retries to reach OpenAI have failed (0.166.0)
-POLL = 0.1        # seconds between looks at a running Codex
-STOP_WAIT = 10    # seconds to wait for a stopped Codex, and for its pipes to close
+CHECK_TIMEOUT = 30   # seconds: `claude --help` and `claude auth status` answer at once, so a slow one is a problem
+CLAUDE_TIMEOUT = 300   # seconds: a spec of about 50 lines can take a few minutes
+CREATE_NO_WINDOW = 0x08000000   # Windows: the Claude Code process opens no console window
+NOT_SIGNED_IN = "not logged in"   # what Claude Code's reply says when nobody is signed in (2.1.337)
+POLL = 0.1        # seconds between looks at a running Claude Code
+STOP_WAIT = 10    # seconds to wait for a stopped Claude Code, and for its pipes to close
 
 
 def taskkill(pid):
-    """Windows: stop a process and every process it started (codex.cmd, node and codex.exe)."""
+    """Windows: stop a process and every process it started (claude.cmd and claude.exe)."""
     program = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
     subprocess.run([str(program), "/F", "/T", "/PID", str(pid)], stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
@@ -99,7 +98,7 @@ def taskkill(pid):
 
 
 def render(prompt, conversation):
-    """The one message Codex reads: the Orchestrator prompt, then the conversation so far."""
+    """The one message the AI reads: the Orchestrator prompt, then the conversation so far."""
     out = [prompt.rstrip("\n"), "", "CONVERSATION",
            "The user's messages and your earlier replies follow, oldest first. Reply to the last USER",
            "message, following every rule above.", ""]
@@ -109,17 +108,17 @@ def render(prompt, conversation):
     return "\n".join(out)
 
 
-class CodexAI:
-    """The Codex CLI. In the tests, `popen` stands in for subprocess.Popen, `clock` for time.monotonic and
+class ClaudeAI:
+    """The Claude Code CLI. In the tests, `popen` stands in for subprocess.Popen, `clock` for time.monotonic and
     `kill_tree` for taskkill."""
 
-    name = "codex"
+    name = "claude"
 
-    def __init__(self, workdir, prompt, command=None, timeout=CODEX_TIMEOUT, popen=subprocess.Popen,
+    def __init__(self, workdir, prompt, command=None, timeout=CLAUDE_TIMEOUT, popen=subprocess.Popen,
                  which=shutil.which, windows=None, clock=time.monotonic, kill_tree=taskkill):
         self.workdir = Path(workdir)
         self.prompt = prompt
-        self.command = list(command or CODEX_COMMAND)
+        self.command = list(command or CLAUDE_COMMAND)
         self.timeout = timeout
         self.popen = popen
         self.which = which
@@ -127,20 +126,20 @@ class CodexAI:
         self.clock = clock
         self.kill_tree = kill_tree
         self.cancel_event = threading.Event()
-        self.signed_in_seen = False   # `codex login status` said signed in once: not asked again
+        self.signed_in_seen = False   # `claude auth status` said signed in once: not asked again
 
     def program(self):
-        """The full path of the Codex program (on Windows this finds codex.cmd as well as codex.exe)."""
+        """The full path of the Claude Code program (on Windows this finds claude.cmd as well as claude.exe)."""
         found = self.which(self.command[0])
         if not found:
-            raise AiError(f"the Codex CLI ({self.command[0]}) was not found: install it, run `codex login`, "
-                          "and try again (docs/kronos-app.md)")
+            raise AiError(f"Claude Code ({self.command[0]}) was not found: install it, run `claude auth login`, "
+                          "and try again (docs/kronos-app-guide.md)")
         return found
 
     def _run(self, args, stdin=b"", timeout=None, watch=False):
-        """Run Codex to the end, reading what it prints as it comes. It is stopped (the whole process tree on
-        Windows) when the person cancels, when the time limit passes, and, with watch, when Codex says it is
-        waiting for the network."""
+        """Run Claude Code to the end, reading what it prints as it comes. It is stopped (the whole process tree
+        on Windows) when the person cancels, when the time limit passes, and, with watch, at its first retry
+        with no HTTP status: Claude Code can't reach Anthropic at all."""
         limit = timeout or self.timeout
         extra = {"creationflags": CREATE_NO_WINDOW} if self.windows else {}
         if self.cancel_event.is_set():
@@ -149,14 +148,14 @@ class CodexAI:
             proc = self.popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               cwd=str(self.workdir), **extra)
         except OSError as exc:
-            raise AiError(f"Codex could not start ({type(exc).__name__}: {exc})") from None
+            raise AiError(f"Claude Code could not start ({type(exc).__name__}: {exc})") from None
         out, err, offline = [], [], threading.Event()
 
         def feed():
             try:
                 proc.stdin.write(stdin)
             except (OSError, ValueError):
-                pass   # Codex stopped before it read everything: its exit code says why
+                pass   # Claude Code stopped before it read everything: its exit code says why
             finally:
                 try:
                     proc.stdin.close()
@@ -167,14 +166,14 @@ class CodexAI:
             try:
                 for line in iter(pipe.readline, b""):
                     lines.append(line)
-                    if watching and OFFLINE in line.lower():
+                    if watching and no_connection(line):
                         offline.set()
             except (OSError, ValueError):
-                pass   # the pipe closed because Codex was stopped
+                pass   # the pipe closed because Claude Code was stopped
 
         threads = [threading.Thread(target=feed, daemon=True),
-                   threading.Thread(target=read, args=(proc.stdout, out, False), daemon=True),
-                   threading.Thread(target=read, args=(proc.stderr, err, watch), daemon=True)]
+                   threading.Thread(target=read, args=(proc.stdout, out, watch), daemon=True),
+                   threading.Thread(target=read, args=(proc.stderr, err, False), daemon=True)]
         for thread in threads:
             thread.start()
         deadline, why = self.clock() + limit, None
@@ -196,14 +195,15 @@ class CodexAI:
         if why == "cancelled" or self.cancel_event.is_set():
             raise AiError("cancelled")
         if why == "slow":
-            raise AiError(f"Codex gave no reply within {limit} seconds")
+            raise AiError(f"Claude Code gave no reply within {limit} seconds")
         if why == "offline":
             said = [line.strip() for line in b"".join(err).decode("utf-8", "replace").splitlines() if line.strip()]
-            raise AiError("Codex can't reach OpenAI's servers: " + " | ".join(said[-3:]))
+            raise AiError("Claude Code can't reach Anthropic's servers: it is retrying with no connection"
+                          + (": " + " | ".join(said[-3:]) if said else ""))
         return subprocess.CompletedProcess(args, proc.returncode, b"".join(out), b"".join(err))
 
     def _stop(self, proc):
-        """Stop Codex. On Windows codex.cmd starts node, which starts codex.exe, so the whole tree goes."""
+        """Stop Claude Code. On Windows claude.cmd starts claude.exe, so the whole tree goes."""
         if self.windows:
             try:
                 self.kill_tree(proc.pid)
@@ -229,60 +229,102 @@ class CodexAI:
         return self._exec(render(self.prompt, conversation))
 
     def ping(self):
-        """One cheap call, with the same command line and no Orchestrator prompt: is Codex installed and
-        signed in? Returns its reply (the window's Test Codex, D77)."""
+        """One cheap call, with the same command line and no Orchestrator prompt: is Claude Code installed and
+        signed in? Returns its reply (the window's Test Claude, D77, D147)."""
         return self._exec(PING_MESSAGE)
 
     def signed_in(self):
-        """`codex login status`, which answers at once and without the network: (True, said) when someone is
-        signed in, (False, said) when not, (None, said) when this Codex can't say. AiError when it won't run."""
+        """`claude auth status`, which answers at once in JSON: (True, said) when someone is signed in,
+        (False, said) when not, (None, said) when this Claude Code can't say. AiError when it won't run."""
         self.workdir.mkdir(parents=True, exist_ok=True)
-        done = self._run([self.program(), "login", "status"], timeout=CHECK_TIMEOUT)
-        text = (done.stdout or b"").decode("utf-8", "replace") + (done.stderr or b"").decode("utf-8", "replace")
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        if done.returncode == 0:
-            return True, " ".join(lines[-2:])
-        if any(NOT_SIGNED_IN in line.lower() for line in lines):
-            return False, next(line for line in lines if NOT_SIGNED_IN in line.lower())
+        done = self._run([self.program(), "auth", "status"], timeout=CHECK_TIMEOUT)
+        text = (done.stdout or b"").decode("utf-8", "replace")
+        try:
+            status = json.loads(text)
+        except ValueError:
+            status = None
+        if isinstance(status, dict) and isinstance(status.get("loggedIn"), bool):
+            if status["loggedIn"]:
+                how = ", ".join(str(status[k]) for k in ("authMethod", "subscriptionType") if status.get(k))
+                return True, f"signed in ({how})" if how else "signed in"
+            return False, "loggedIn: false"
+        lines = [line.strip() for line in (text + (done.stderr or b"").decode("utf-8", "replace")).splitlines()
+                 if line.strip()]
         return None, " | ".join(lines[-3:]) or f"exit code {done.returncode}"
 
     def _exec(self, message):
-        if not self.signed_in_seen:   # signed out, `codex exec` would try anyway, so ask first (D80)
+        if not self.signed_in_seen:   # one quick look before the first call (D80, D147)
             state, said = self.signed_in()
             if state is False:
-                raise AiError(f"Codex is not signed in (`codex login status` says: {said})")
+                raise AiError(f"Claude Code is not signed in (`claude auth status` says: {said})")
             self.signed_in_seen = state is True
         self.workdir.mkdir(parents=True, exist_ok=True)
-        (self.workdir / "AGENTS.md").write_text(AGENTS_MD, encoding="utf-8", newline="\n")
-        out = self.workdir / "last_message.txt"
-        if out.exists():
-            out.unlink()   # KRONOS's own file in its own folder: never an old reply
-        if "{out}" not in self.command:
-            raise AiError("the Codex command line has no {out}: KRONOS can't read the reply without it")
-        args = [self.program()] + [str(out) if a == "{out}" else a for a in self.command[1:]]
-        done = self._run(args, message.encode("utf-8"), watch=True)
+        done = self._run([self.program()] + self.command[1:], message.encode("utf-8"), watch=True)
+        result, texts = read_stream(done.stdout or b"")
+        if result is not None and result.get("is_error"):
+            said = str(result.get("result") or result.get("subtype") or "an error").strip()
+            if NOT_SIGNED_IN in said.lower():
+                self.signed_in_seen = False
+                raise AiError(f"Claude Code is not signed in (it says: {said}); run `claude auth login`")
+            raise AiError(f"Claude Code stopped with an error: {said}")
         if done.returncode != 0:
             tail = (done.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-5:]
-            raise AiError(f"Codex stopped with exit code {done.returncode}: " + (" | ".join(tail) or "no message")
-                          + " (is it signed in? run `codex login`)")
-        reply = out.read_text(encoding="utf-8").strip() if out.exists() else ""
+            raise AiError(f"Claude Code stopped with exit code {done.returncode}: " + (" | ".join(tail) or "no message")
+                          + " (is it signed in? run `claude auth login`)")
+        reply = (str(result.get("result") or "") if result is not None else "").strip() or "\n".join(texts).strip()
         if not reply:
-            raise AiError("Codex finished without a reply")
+            raise AiError("Claude Code finished without a reply")
         return reply
 
     def check(self):
-        """Problems with the command line: every flag in it must appear in `codex exec --help`."""
+        """Problems with the command line: every flag in it must appear in `claude --help`."""
         try:
             program = self.program()
         except AiError as exc:
             return [str(exc)]
         self.workdir.mkdir(parents=True, exist_ok=True)
         try:
-            done = self._run([program, "exec", "--help"], timeout=CHECK_TIMEOUT)
+            done = self._run([program, "--help"], timeout=CHECK_TIMEOUT)
         except AiError as exc:
             return [str(exc)]
         text = (done.stdout or b"").decode("utf-8", "replace") + (done.stderr or b"").decode("utf-8", "replace")
         if done.returncode != 0:
-            return [f"`codex exec --help` stopped with exit code {done.returncode}"]
-        return [f"`codex exec --help` doesn't list {flag}: update the Codex command line in settings.json"
+            return [f"`claude --help` stopped with exit code {done.returncode}"]
+        return [f"`claude --help` doesn't list {flag}: update the Claude Code command line in settings.json"
                 for flag in self.command[1:] if flag.startswith("--") and flag not in text]
+
+
+def json_lines(data):
+    """Each line of stream-json as an object; a line that isn't a JSON object is skipped."""
+    for line in data.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict):
+                yield item
+
+
+def no_connection(line):
+    """A stream-json retry with no HTTP status: Claude Code can't reach Anthropic at all (D147)."""
+    if b'"api_retry"' not in line:
+        return False
+    for item in json_lines(line):
+        if item.get("type") == "system" and item.get("subtype") == "api_retry" and item.get("error_status") is None:
+            return True
+    return False
+
+
+def read_stream(data):
+    """(the final "result" object or None, the assistant's text blocks in order) from stream-json."""
+    result, texts = None, []
+    for item in json_lines(data):
+        if item.get("type") == "result":
+            result = item
+        elif item.get("type") == "assistant":
+            for block in (item.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
+                    texts.append(block["text"])
+    return result, texts

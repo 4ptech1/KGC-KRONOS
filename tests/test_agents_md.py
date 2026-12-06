@@ -1,8 +1,7 @@
-"""AGENTS.md, the front page for OpenAI Codex (D83), and vclc's own wildcard expansion that its Windows commands
-rely on."""
+"""AGENTS.md, retired by D147 (it was the front page for OpenAI Codex, D83), and vclc's own wildcard expansion that the
+Windows commands in CLAUDE.md and the guides rely on."""
 import contextlib
 import io
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -12,46 +11,22 @@ sys.path.insert(0, str(ROOT / "compiler"))
 import vclc  # noqa: E402
 
 AGENTS = ROOT / "AGENTS.md"
-CODEX_LIMIT = 32 * 1024   # Codex reads at most this much of AGENTS.md by default (project_doc_max_bytes)
-ZIP_ONLY = {"SNAPSHOT.txt", "KRONOS.exe", "my_spec.vcl"}   # only in the zip, or just an example name
-EXTENSIONS = (".md", ".txt", ".py", ".bas", ".lark", ".vcl", ".json", ".yml")
 
 
-class AgentsMd(unittest.TestCase):
+class AgentsMd(unittest.TestCase):   # D147: Claude Code only; the Codex helper role has ended
     TEXT = AGENTS.read_text(encoding="utf-8")
 
-    def test_codex_reads_all_of_it(self):
-        self.assertLess(len(AGENTS.read_bytes()), CODEX_LIMIT)
+    def test_it_is_a_short_note_that_sends_everyone_to_claude_md(self):
+        self.assertLess(len(self.TEXT.splitlines()), 20)
+        self.assertIn("**`CLAUDE.md`**", self.TEXT)
+        self.assertIn("D147", self.TEXT)
 
-    def test_it_sends_codex_to_claude_md_first(self):
-        first = self.TEXT.split("## ", 1)[0]
-        self.assertIn("**`CLAUDE.md`**", first)
-        self.assertIn("all of its rules apply to", first)
-        self.assertIn("If the two ever disagree, `CLAUDE.md` wins", first)
-
-    def test_the_rules_that_keep_claude_the_only_committer(self):
-        for words in ("Never commit, push or open a pull request", "`codex_changes/`", "`codex_changes/NOTE.md`",
-                      "**practice only**", "Never touch `data/eval/`", "No real KGC data", "Never weaken",
-                      "Excel 2016 only"):
-            self.assertIn(words, self.TEXT)
-
-    def test_every_file_it_names_exists(self):
-        named = set()
-        for token in re.findall(r"`([^`\n]+)`", self.TEXT):
-            path = token.strip()
-            if " " in path or any(ch in path for ch in "*<>") or path.startswith(("codex_changes", "github.com")):
-                continue
-            if path in ZIP_ONLY or not ("/" in path or path.endswith(EXTENSIONS)):
-                continue
-            named.add(path)
-        self.assertGreater(len(named), 15)
-
-        def exists(path):   # a path with a folder must be exactly there; a bare name, as in the table, anywhere
-            if "/" in path:
-                return (ROOT / path.rstrip("/")).exists()
-            return (ROOT / path).exists() or any(ROOT.glob(f"*/{path}")) or any(ROOT.glob(f"*/*/{path}"))
-        missing = sorted(p for p in named if not exists(p))
-        self.assertEqual(missing, [], "AGENTS.md names files that are not in the repo")
+    def test_codex_has_no_part_left(self):
+        self.assertIn("no longer uses OpenAI Codex", self.TEXT)
+        self.assertIn("has ended", self.TEXT)
+        for words in ("Your three jobs", "Put every file you changed", "codex_changes/NOTE.md"):
+            self.assertNotIn(words, self.TEXT)
+        self.assertFalse((ROOT / "codex_changes").exists())
 
 
 class Wildcards(unittest.TestCase):   # Windows cmd and PowerShell pass specs\*.vcl through unexpanded (D83)

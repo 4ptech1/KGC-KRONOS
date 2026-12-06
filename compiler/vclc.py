@@ -14,7 +14,7 @@
                                                    held-out items: V valid, T tested, M strong, H right (vcl_bench.py, D135)
   python compiler/vclc.py datagen [-o DIR] [--today D] [--only ids]  repairs and contrast examples made from the pairs
                                                    (vcl_datagen.py, D103)
-  python compiler/vclc.py ask "<request>" [--ai codex|fake] ...  KGC KRONOS: a request to a proven module (kronos_engine.py)
+  python compiler/vclc.py ask "<request>" [--ai claude|fake] ...  KGC KRONOS: a request to a proven module (kronos_engine.py)
   python compiler/vclc.py sim FILES... [--today D]   run each spec's compiled VBA in the VBA simulator on every TEST and
                                                    compare it with the interpreter (vba_check.py, D99)
 

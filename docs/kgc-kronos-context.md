@@ -37,8 +37,8 @@ How it works:
 1. A request in plain English goes to the **Orchestrator** (a claude.ai Project). It replies
    with a **spec** written in **VCL** (VBA Command Language), a small, strict language. Coming
    next (item 5, `docs/kronos-app.md`, D68): the **KGC KRONOS desktop app**, a window where a
-   person types the request; KRONOS sends it, with the same Orchestrator prompt, to ChatGPT
-   Codex on the PC (the Codex CLI), then proves the spec and saves the VBA itself.
+   person types the request; KRONOS sends it, with the same Orchestrator prompt, to Claude Code
+   on the PC (the Claude Code CLI, D147), then proves the spec and saves the VBA itself.
 2. The **toolchain** in this repo (Python, run in the cloud) checks the spec, runs its TESTs on
    synthetic data in a reference interpreter, and compiles it to Excel 2016 VBA that calls a
    shared runtime, **ForgeLib**.
@@ -60,10 +60,10 @@ that proves every macro without Excel.
 | --- | --- | --- |
 | Boss | Locked-down work PC, browser, phone | Gives requests and decisions. Does no testing or debugging. Runs Excel only when he chooses. |
 | Orchestrator | claude.ai Project, instructions = `vcl/orchestrator_prompt.txt` | Turns a request into exactly one VCL spec in one code block, or one `# QUESTION:` line. Never writes VBA. |
-| KGC KRONOS app (item 5: the engine is built, D72; the window, a four-step wizard, comes first, D74) | KRONOS.exe on the work PC, with the Codex CLI signed in to the person's ChatGPT account | Sends the request and the same prompt to Codex, proves the reply with the toolchain, sends problems back (up to 2 more tries), saves the VBA module. Never runs VBA (D68). |
+| KGC KRONOS app (item 5: the engine is built, D72; the window, a four-step wizard, comes first, D74) | KRONOS.exe on the work PC, with the Claude Code CLI signed in to the person's Claude account (D147) | Sends the request and the same prompt to Claude Code, proves the reply with the toolchain, sends problems back (up to 2 more tries), saves the VBA module. Never runs VBA (D68). |
 | KRONOS Offline (D86: version 1, the proof, is done) | A folder on the work PC, nothing installed: a double-click starts a tiny local server, and the page runs in Chrome, Edge or Firefox | Checks, tests and builds a pasted recipe in the browser through Pyodide, with the repo's own toolchain. Phase 2 adds the AI step as copy and paste with an AI chat, and the .bas download. |
 | Claude Code | Cloud session on the repo (claude.ai/code) | Builds and verifies everything: code, tests, CI, PRs. Merges its own PR when CI is green. |
-| OpenAI Codex (D83) | The Codex app or CLI on Boss's own PC, in an unzipped copy of the repo | Advises, practises VCL and proposes code changes, guided by `AGENTS.md`. Never commits: changed files go into `codex_changes/` for Claude Code to review, verify and merge. |
+| AGENTS.md (retired, D147) | | Codex's helper role (D83) has ended: KRONOS and the project use Claude Code only. `AGENTS.md` only sends any AI to `CLAUDE.md`. |
 | You (the reader of this file) | Any Claude chat | Advise, plan, review specs, explain. Changes to the repo go through Claude Code, as a short brief. |
 
 Boss's working policy (from `CLAUDE.md`):
@@ -82,7 +82,7 @@ Boss's working policy (from `CLAUDE.md`):
 ## 3. Hard constraints (until March 2027)
 
 - **Locked-down work PC:** no Excel Trust Center changes, and no installs except KRONOS.exe and
-  the Codex CLI once IT approves them (D69). KRONOS Offline needs no install at all: a browser page
+  the Claude Code CLI once IT approves them (D69, D147). KRONOS Offline needs no install at all: a browser page
   served by Windows' own PowerShell (D86). All development runs in the cloud: Claude Code on the
   web, GitHub Codespaces, GitHub Actions. Macros can run on his PC (he confirmed this).
 - **Excel 2016 only.** No XLOOKUP, FILTER(), LET(), LAMBDA, dynamic arrays, TEXTJOIN, IFS or
@@ -92,9 +92,9 @@ Boss's working policy (from `CLAUDE.md`):
   new PC's 300 GB, under `KRONOS\work` only (D91). Excel workbooks
   are git-ignored on purpose.
 - **KRONOS and real requests (D69, D70):** people may type real work requests into KRONOS (the
-  company allows sending them to ChatGPT), never files. Its runs stay in its own data folder
-  outside the repo; at first only practice requests with invented data. Personal ChatGPT accounts
-  turn off "Improve the model for everyone". Later KRONOS moves to company storage, where real
+  company and IT approved Claude, D147), never files. Its runs stay in its own data folder
+  outside the repo; at first only practice requests with invented data. Personal Claude accounts
+  turn off "Help improve Claude". Later KRONOS moves to company storage, where real
   data may live: from March 2027 the new PC's 300 GB (D91, D92); it is never pushed to GitHub. **KRONOS Offline and uploads (D87):** it
   may be given a real workbook and makes a changed copy in the browser on that PC; the original is
   never changed, and the file never goes into the repo; what Boss copies from it into an AI chat
@@ -108,7 +108,7 @@ Boss's working policy (from `CLAUDE.md`):
   7 billion parameters, tuned with LoRA, offline on the new PC), built beside one trained from zero (at most
   about 350 million); the benchmark chooses. Still banned: no scraped or downloaded code, datasets or prompts (GitHub, Stack Overflow, public
   VBA collections), no retrieval over outside sources. In-house means made by this repo's tools, by
-  Boss, by Claude through our pipeline, or by Codex through KRONOS (D70), and verified by our
+  Boss, by Claude through our pipeline, or by Claude Code through KRONOS (D70, D147), and verified by our
   toolchain. General tools (Python,
   PyTorch) are allowed; Claude stays the design and build tool. Design: compiler first, own model
   second. The model writes VCL (D31) and, since D90, the VBA from a proven recipe, used only when the
@@ -129,7 +129,7 @@ Boss's working policy (from `CLAUDE.md`):
 
 ```
 CLAUDE.md                 standing brief for Claude Code (rules, status, next steps)
-AGENTS.md                 the front page for OpenAI Codex: CLAUDE.md first, then Codex's own rules (D83)
+AGENTS.md                 retired (D147): sends any AI to CLAUDE.md (it was Codex's front page, D83)
 DECISIONS.md              every language decision (G, S, T, E, F ids) and Claude's own (D1-D86)
 README.md                 overview, how to run the checks, progress log, dataset count
 requirements.txt          one pinned dependency: lark==1.3.1 (with hash)
@@ -155,7 +155,7 @@ compiler/errcodes.py      coded("message", "V012"): a message that carries its s
 compiler/gen_error_codes.py  gives new messages their codes; writes error_codes.json and docs/error-codes.md
 compiler/vcl_formula.py   SET_FORMULA's Excel 2016 allowlist and checks (D43)
 compiler/kronos_engine.py the KGC KRONOS engine and `vclc ask`: reply reading, proof, repair loop, run folder (D72)
-compiler/kronos_ai.py     KRONOS's AI adapters: the fake AI for the tests, and the Codex CLI (D72)
+compiler/kronos_ai.py     KRONOS's AI adapters: the fake AI for the tests, and the Claude Code CLI (D72, D147)
 compiler/kronos_web.py    KRONOS Offline's bridge: the page's Pyodide and the tests call check(text) (D86)
 compiler/kronos_book.py   an uploaded workbook: describe it, run a proven recipe on it, write the changed copy (D87)
 compiler/vba_sim.py       the VBA simulator: runs the VBA we generate without Excel (D90, D98)
@@ -177,7 +177,7 @@ tests/                    733 unit tests; conformance_cases.py is shared with th
 tests/data/specs_v01/     the 10 specs and Example 1 frozen as VCL 0.1 (migration proof)
 tests/data/task_01_pilot.vcl  task_01 as the Excel pilot ran it (pinned seed tests)
 docs/corpus-plan.md       the plan for the 150 request and spec pairs: registers, families, gates (D64)
-docs/kronos-app.md        the KGC KRONOS desktop app design: request box, Codex, proof, VBA (D68 to D71)
+docs/kronos-app.md        the KGC KRONOS desktop app design: request box, Claude Code, proof, VBA (D68 to D71, D147)
 docs/ai-vba-plan.md       our model writes the VBA from a proven recipe; the VBA simulator proves it (D90)
 docs/kronos-storage-plan.md  the new PC's 300 GB from March 2027: layout, budgets, rules, monthly report (D91)
 docs/vcl-mvp-plan.md      build sequence        docs/vep-0.2-core.md  VCL 0.2 design (done)
@@ -406,7 +406,7 @@ pass their TESTs in the interpreter, and compile to lint-clean VBA, in CI. **Thi
 | Measure | Now |
 | --- | --- |
 | Specs | 12 (task_01 to task_12): 11 in VCL 0.2, and task_12 (the router) in VCL 0.3 |
-| Unit tests | 733: all pass, except 6 that skip without a display or the Codex CLI |
+| Unit tests | 733: all pass, except 6 that skip without a display or the AI's CLI |
 | Validator | 0 errors; 1 known warning (task_04 has 48 OP lines, over the validator's 40, and 107 lines of VBA, over rule 9's ~60; accepted until March) |
 | Mutation score (snapshot) | 95.4% (418 of 438); task_12 catches 29 of 29; 19 of the 20 survivors are equivalent mutants (D14, D24) that no test can ever catch; 1 is a small fixture gap in task_11 (D24) |
 | VBA lint | 0 problems |
@@ -608,12 +608,12 @@ router item 4, this item 2 its item 5, and item 3 its items 6 and 7):
    mean the same in the interpreter and the VBA.
 5. **The KGC KRONOS desktop app** (Boss asked on 30 Oct 2026; `docs/kronos-app.md`, D68 to D71): a
    Tkinter window, shipped as one KRONOS.exe built by GitHub Actions. A person types a request;
-   KRONOS sends the Orchestrator prompt and the request to ChatGPT Codex (`codex exec`, read-only,
-   the person's own ChatGPT login), checks, tests and builds the reply, sends problems back for up
+   KRONOS sends the Orchestrator prompt and the request to Claude Code (`claude -p`, no tools, the
+   person's own Claude login; ChatGPT Codex until D147), checks, tests and builds the reply, sends problems back for up
    to 2 more tries, lets the person edit the spec, and saves the .bas with import steps and a starter
    macro. Phases: 0 the design (done), 1 the engine and `vclc ask` with a fake AI (done, D72), 2 the window, 3
    KRONOS.exe and the guide, 4 Boss's pilot after IT approves the installs, 5 the team on the company
-   drive. From March 2027 our own model replaces Codex behind the same window. **The window comes
+   drive. From March 2027 our own model replaces Claude Code behind the same window. **The window comes
    before everything else (Boss, 31 Oct 2026; D74):** a four-step wizard (1 Ask, 2 Questions, 3 Review,
    4 Save), plain words first, the recipe hidden behind a setting, and screenshots for Boss in every
    window PR (`docs/kronos-app.md` section 2). Its PRs: 2.0 the design (done), 2a the engine hooks and the
@@ -622,7 +622,8 @@ router item 4, this item 2 its item 5, and item 3 its items 6 and 7):
    workflow and `docs/kronos-app-guide.md`. Before the pilot, two more PRs (2 Nov 2026): 3b (done, D80) ran KRONOS
    against the real Codex CLI and fixed what it showed, and 3c (D81) adds the practice run: Save also writes
    `<name>_practice.bas`, which in a new, empty workbook builds the tests' practice data and runs the macro, and the
-   window's Check a practice run compares Excel's answers with the tests. Still unproven until the pilot: Codex's real
+   window's Check a practice run compares Excel's answers with the tests. Since D147 KRONOS always uses Claude Code
+   (checked against the real Claude Code 2.1.337 on Boss's PC). Still unproven until the pilot: Claude Code's real
    reply to the Orchestrator prompt, and any macro running in real Excel.
 6. **KRONOS Offline** (Boss decided on 14 Nov 2026; `docs/kronos-offline.md`, D86): KRONOS in the browser with nothing
    installed, like the offline copy of BlueForce (another project of Boss's) that already runs on the locked-down PC.
@@ -704,6 +705,9 @@ benchmark (step 7). Phases 0 (D106), 1 (the survey, `docs/kgc-documents.md`, D10
 
 ## 10. Decisions worth knowing (full list in `DECISIONS.md`)
 
+- **D147 (6 Dec 2026):** KRONOS always uses Claude Code (`claude -p`, no tools, the prompt on stdin), approved by the
+  company and IT; Codex is removed with no fallback, its helper role (D83) has ended, and the Windows CI job is
+  `claude-check`.
 - **D1:** one fixture generator, a SplitMix64 PRNG seeded from SHA-256 of
   "file|sheet|column". The data never depends on the Python version.
 - **D3:** only `dist/forge_module.bas` is committed (and, since D34, `dist/forge_selftest.bas`).
@@ -759,7 +763,7 @@ benchmark (step 7). Phases 0 (D106), 1 (the survey, `docs/kgc-documents.md`, D10
 - **D127:** VCL's grammar as a GBNF grammar for llama.cpp (`train/vcl.gbnf`, made by `train/grammar_gbnf.py` from `vcl/grammar.lark` and the parser's key order): the model's reply can only be text shaped like a canonical VCL recipe.
 - **D126:** the training kit's part 1: `python train/make_dataset.py` makes the chat dataset (write and repair examples, split by pair, held-out items guarded) from the proven pairs and `vclc datagen`; `train/` is code only.
 - **D125:** the gaps the dry run of KRONOS Offline version 6 found on the real samples (a formula written over without a warning; the look-alike WPS rows; a Word marker in a table cell; tables counted by position) are recorded in `docs/known-gaps.md`, not fixed.
-- **D124:** candidate B in detail: Qwen2.5-Coder 7B or 1.5B in 4-bit, kept to KRONOS's job by LoRA, grammar-locked output and a short prompt; an optional Codex meaning check (MATCH or MISMATCH) on a proven recipe; Codex stays the writer until the benchmark passes (`docs/ai-plan.md`).
+- **D124:** candidate B in detail: Qwen2.5-Coder 7B or 1.5B in 4-bit, kept to KRONOS's job by LoRA, grammar-locked output and a short prompt; an optional meaning check (Claude's since D147) (MATCH or MISMATCH) on a proven recipe; Codex stays the writer until the benchmark passes (`docs/ai-plan.md`).
 - **D31:** the model writes VCL; the compiler writes the VBA (`docs/ai-plan.md`). **Changed by D90:** the model may
   also write the VBA from a proven recipe, with its context in VCL, used only when a VBA simulator proves it against the
   recipe's TESTs; the compiler's VBA is the fallback (`docs/ai-vba-plan.md`).
@@ -777,8 +781,8 @@ benchmark (step 7). Phases 0 (D106), 1 (the survey, `docs/kgc-documents.md`, D10
   explained. c074 did not pass its three tries and is not stored: `<=` compares numbers typed as text as text even after IS_NUMBER,
   the first prompt fix to make; a subtraction (`a - b < 0`) compares them as numbers. Helpers now read every surviving mutant.
 - **D84:** the published KRONOS.exe 0.5 was checked on Windows: a manual workflow downloads the exe from a release, compares its
-  SHA-256 with the release's checksum file and runs its self-test; it passed. Codex's real reply and real Excel still wait for the pilot.
-- **D83:** OpenAI Codex as a second assistant: `AGENTS.md` sends it to `CLAUDE.md` first; it advises, practises VCL and proposes
+  SHA-256 with the release's checksum file and runs its self-test; it passed. The AI's real reply and real Excel still wait for the pilot.
+- **D83 (ended by D147):** OpenAI Codex as a second assistant: `AGENTS.md` sends it to `CLAUDE.md` first; it advises, practises VCL and proposes
   code through `codex_changes/`, and only Claude Code commits; Boss gets the whole project and KRONOS.exe as one zip.
 - **D82:** corpus batch 3: 20 more pairs (c053 to c072, with two larger BUILDs), 72 of 150 in all; 638 of 638 catchable mutants
   caught, every equivalent survivor read against its spec; only 7 of 20 passed first time; the gap log grew (the prompt
@@ -886,7 +890,7 @@ benchmark (step 7). Phases 0 (D106), 1 (the survey, `docs/kgc-documents.md`, D10
 - **Don't claim anything is verified** unless the toolchain or CI did it. Never fake test
   results.
 - **Respect the constraints:** no Microsoft 365 functions; no Trust Center changes and no local
-  installs for Boss except KRONOS.exe and the Codex CLI once IT approves them (D69); no real KGC
+  installs for Boss except KRONOS.exe and the Claude Code CLI once IT approves them (D69, D147); no real KGC
   data in the repo; no real files or folders touched; nothing outside the
   sandbox. From March 2027 real records live only in `KRONOS\work` on the new PC (D91), never in
   the repo or a Claude Code session.
@@ -903,7 +907,7 @@ benchmark (step 7). Phases 0 (D106), 1 (the survey, `docs/kgc-documents.md`, D10
 | --- | --- |
 | VCL | VBA Command Language: the spec language (`vcl/spec.md`). Current version 0.6 (21 Oct 2026). |
 | Spec | One `.vcl` file: one TASK (a procedure) or one BUILD (several procedures). |
-| Orchestrator | The claude.ai Project that writes specs from plain requests. KRONOS sends the same prompt to Codex (D68). |
+| Orchestrator | The claude.ai Project that writes specs from plain requests. KRONOS sends the same prompt to Claude Code (D68, D147). |
 | KGC KRONOS | The desktop app (item 5, `docs/kronos-app.md`): a typed request in, a proven VBA module out. |
 | KRONOS Offline | KRONOS in the browser with nothing installed (`docs/kronos-offline.md`, D86): a zip, a double-click, a local page running the toolchain through Pyodide. |
 | KRONOS drive | The new PC's 300 GB of company storage, KRONOS's home from March 2027 (`docs/kronos-storage-plan.md`, D91): one `KRONOS` folder, with real data only in `work`. |
@@ -3499,6 +3503,7 @@ after the last phase, so Boss updates the Orchestrator once.
 | D144 | 26 Nov 2026 | **KRONOS Offline version 8 is published: the release `kronos-offline-v8` (main `3037f4d`).** Built and checked by `build-offline.yml` (the page on today's Chromium, Chromium 109 and Firefox 115, the PowerShell server on Windows) and published with its SHA-256 `d5578d8805c58d7a77a648ac84591f9fa29d9ac395074a1fd5f082a1aff22b1d`; the zip downloaded from the release has that SHA-256 and is byte for byte the zip `build_offline.py` built in the session from the same commit. It is the copy Boss is handed; with it he pastes the updated prompt (D138, D142). | The version list records what Boss runs. |
 | D145 | 27 Nov 2026 | **KRONOS Offline version 9, part 1: History (Boss: "go"; the model switched to Sonnet to spend his window well).** `web/history.js` keeps each run in the browser's IndexedDB (newest first, at most 200) when the person saves a macro, makes a changed copy or fills a Word template: its kind, the recipe's title, the request typed, the recipe, and the names of the files used. **Never a file, a workbook's cells or a Word text**, so nothing a real workbook holds is kept. A History card at the bottom of step 1 shows the list, with "Download the run record" (plain text) and "Clear the history". Every read and write is in try/catch; where the browser keeps nothing, the list lasts until the page closes and says so. **My conservative choices:** a card on the Ask step rather than a new step or window (no layout change for Chrome 109 and Firefox 115); the run record carries the request, because the recipe alone does not say what was asked; the page test (Chromium here, CI also on Chromium 109 and Firefox 115) saves a macro, reads the History, downloads the record and clears it. The guide (`docs/KRONOS_Offline_Guide.docx`) gets History with the last part of version 9, not before. | Boss can see what he did and send a run to Claude Code, with nothing from his files leaving the PC. |
 | D146 | 6 Dec 2026 | **The checks pass on Windows too (Boss: "Do this task here", after setting the repo up on Boss's PC from the zip).** With Python 3.11.9 from python.org on Windows 10, the unit tests had 8 failures and 2 errors and `gen_context.py --check` failed, while all of them pass on Linux CI. Three causes, small fixes: `tests/test_corpus.py` wrote `task.txt` without `encoding="utf-8"` (cp1252 on Windows), now UTF-8 like the rest of the file; `train/make_dataset.py` wrote `train.jsonl` and `val.jsonl` with Windows line endings, so their SHA-256 never matched the manifest's and `qlora_train.py` would refuse any dataset made on Windows: it now writes `newline="\n"`, the bytes the hash is of; `gen_context.py` named the VEPs `docs\vep-...` on Windows: now `as_posix()`, and it writes the context file with `newline="\n"`, so regenerating it on Windows gives the same bytes as on Linux. No test, check or threshold changed. **My conservative choice:** `vclc all` on Windows still writes `dist/*.bas` with Windows line endings; Git sees the same content (`git diff` is empty), but `git status` lists the three committed modules until `git restore dist`. Left as is: the VBA editor imports a module most safely with Windows line endings, and the macros are for Windows Excel. | A check that fails only on Windows hides real failures on Boss's PC, where the checks also run (AGENTS.md), and on the Windows PC that makes the dataset in March; the fixes change only how files are written, not what is checked. |
+| D147 | 6 Dec 2026 | **KRONOS always uses Claude Code; Codex is removed (Boss: "make changes so that kgc kronos will always be using claude code instead of codex").** Boss's answers to my questions: the company and IT have already approved Claude (this replaces D69's ChatGPT wording for KRONOS; past rows stay as written); remove Codex completely, with no fallback; retire Codex's helper role (D83); install the Claude Code CLI on his PC to test it for real, plus a Windows CI job. What changed: `ClaudeAI` in `compiler/kronos_ai.py` replaces `CodexAI`, behind the same interface (`ask`, `ping`, `cancel`, `reset`, `program`, `check`, `signed_in`) and with the same safety. The command line is `claude -p --output-format stream-json --verbose --tools "" --no-session-persistence --safe-mode --strict-mcp-config --disable-slash-commands --permission-prompts none`: one answer and exit, no tools at all (it can't run commands, read files or search the web), no session kept, none of the PC's own Claude settings, plugins or MCP servers, nobody to ask for permissions; the prompt and the conversation go on stdin (D72), from an empty `<data>/claude` folder, with no console window. The reply is the final stream-json `result` line (`is_error` is an error). Probes of the real Claude Code 2.1.337 on Boss's PC decided the rest: `claude auth status` answers at once in JSON (`loggedIn`), so KRONOS asks it before its first call (as D80 did with `codex login status`); signed out, a call ends at once with "Not logged in", which KRONOS also reads; with no connection Claude Code retries for minutes, but about 1.6 s in prints an `api_retry` line with no HTTP status, and KRONOS stops it there; claude.cmd starts claude.exe, so Cancel and the time limit stop the tree with `taskkill /F /T` by PID, never by name (the Claude desktop app runs its own claude.exe). A signed-in ping answered OK in about 4 s. Settings: `ai: "claude"`, `claude_command`, `claude_timeout` (10 to 3600 s, default 300); a settings.json saved with Codex moves over by itself (its time limit kept, its command line dropped) and asks the privacy tick again, now "Help improve Claude" off. The window says Ask Claude, Test Claude, Ask Claude to fix, and new plain words for a used-up usage limit. Corpus candidates are marked `claude via KRONOS`; older `codex via KRONOS` pairs stay valid. CI: the Windows job `codex-check` is now `claude-check` (`@anthropic-ai/claude-code@2.1.337` from npm, the stand-in process tests and the live test, signed out with an empty `CLAUDE_CONFIG_DIR`), and a release needs it. `AGENTS.md` shrinks to a note sending any AI to `CLAUDE.md`; `codex_changes/` is no longer used. The meaning check (D124) becomes Claude's. **My conservative choices:** no fallback to any other AI, as Boss chose; the privacy tick is asked again after the move, because the old tick was about ChatGPT's setting; the guide installs Claude Code with npm (`npm.cmd` in PowerShell, which blocks the `.ps1` shim), the way it was installed and checked on his PC. | One AI, approved by the company, writes the recipes and builds the project; the toolchain still proves every recipe, so the change of writer changes nothing about what a macro must pass. |
 
 ## Appendix E: the meaning of the value functions (`docs/vcl-semantics.md`)
 
@@ -5250,8 +5255,8 @@ has the full plan and `docs/vcl-mvp-plan.md` the current build sequence.
 
 VBA Forge is a VBA-only code generator for Excel automation at KGC Engineering Projects
 (pressure-vessel fabrication paper trail: BOM, weld log, NDE, NCR, calibration and similar
-registers). An AI writes task specs in VCL (VBA Command Language): Claude today, and ChatGPT
-Codex through the KGC KRONOS desktop app (item 5, D68). VBA Forge turns each spec into VBA and
+registers). An AI writes task specs in VCL (VBA Command Language): Claude, in the claude.ai
+Orchestrator and, through Claude Code, in the KGC KRONOS desktop app (item 5, D68, D147). VBA Forge turns each spec into VBA and
 proves the macro works with tests. Only the request-to-VCL step may go online; the toolchain and
 the VBA stay offline (D69). From March 2027 our own model, trained on our data (D25,
 D70; since D102 either trained from zero or a small open model tuned on it, whichever scores better), will write VCL specs from plain English, and the VBA for them with its context and memory in VCL (D90,
@@ -5285,17 +5290,17 @@ and their proven specs, each with its VBA.
 ##### Hard constraints until March 2027
 
 - My work PC is locked down: no Excel Trust Center changes, and no local installs except
-  KRONOS.exe and the Codex CLI, once IT approves them (D69). All development runs in the cloud
+  KRONOS.exe and the Claude Code CLI, once IT approves them (D69, D147). All development runs in the cloud
   (Claude Code on the web, GitHub Codespaces, GitHub Actions).
 - Excel 2016 only. No XLOOKUP, FILTER(), LET(), LAMBDA, dynamic arrays or any other
   Microsoft 365 feature, in VBA or in formulas.
 - The repo is public: synthetic data only. Never put real KGC files, names, figures or customer
   data in the repo, its tests, specs or corpus, or in Claude's prompts. Excel workbooks are
   git-ignored on purpose.
-- KRONOS may receive real work requests (the company allows sending them to ChatGPT), never
+- KRONOS may receive real work requests (the company and IT approved Claude, D147), never
   files. Its runs stay in its own data folder outside the repo; at first only practice requests
-  with invented data. Personal ChatGPT accounts turn off "Improve the model for everyone" in
-  Data Controls. Later KRONOS moves to the company's storage drive, where real data may live
+  with invented data. Personal Claude accounts turn off "Help improve Claude" in Claude's
+  privacy settings (D147). Later KRONOS moves to the company's storage drive, where real data may live
   (D69, D70). KRONOS Offline may also be given a real workbook to make a changed copy of it (D87,
   Boss, 16 Nov 2026): that happens in the browser on his PC, the original is never changed, the file
   never goes into the repo or into this Claude Code session, and what he copies from it into an AI
@@ -5319,10 +5324,11 @@ and their proven specs, each with its VBA.
   350 million parameters); the held-out benchmark chooses. Still banned: scraped or downloaded code, datasets or
   prompts as training data, and retrieval over outside sources. Everything it
   learns from or reads is in-house: made by this repo's tools, by me, by Claude through our
-  pipeline, or by Codex through KRONOS (D70), and verified by our toolchain. General tools (Python,
+  pipeline, or by Claude Code through KRONOS (D70, D147), and verified by our toolchain. General tools (Python,
   PyTorch) are allowed, and Claude stays the design and build tool (Orchestrator, Claude Code) and the only
-  one who commits. OpenAI Codex on Boss's own PC may advise, practise VCL and propose code, which comes back
-  through `codex_changes/` for Claude to review, verify and merge; its rules are in `AGENTS.md` (D83).
+  one who commits. **D147 (Boss, 6 Dec 2026): KRONOS always uses Claude Code**, and Codex is removed completely:
+  no Codex adapter or fallback, and Codex's helper role (D83: advice, VCL practice, code through `codex_changes/`)
+  has ended; `AGENTS.md` is now a short note sending any AI to this file.
   Compiler first, own model second (D31). Since D90 (Boss, 17 Nov 2026) the model may also write the VBA from a
   proven VCL recipe, its context and memory in VCL; that VBA is used only when it passes the recipe's TESTs in the
   VBA simulator, and the compiler's VBA is the fallback (`docs/ai-vba-plan.md`).
@@ -5331,7 +5337,7 @@ and their proven specs, each with its VBA.
 
 - `vcl/spec.md`: VCL 0.7, the language reference (D116).
 - `vcl/orchestrator_prompt.txt`: the prompt that writes specs, pasted into the claude.ai
-  Orchestrator and sent to Codex by the KRONOS app (D68). It contains the same reference text as
+  Orchestrator and sent to Claude Code by the KRONOS app (D68, D147). It contains the same reference text as
   spec.md (a unit test keeps them identical), so the two always change together.
 - `vcl/grammar.lark`: the formal syntax. `vcl/semantics.py`: the reference meaning of the value
   functions, with conformance cases in `tests/conformance_cases.py` and the generated tables in
@@ -5358,7 +5364,7 @@ and their proven specs, each with its VBA.
 
 ```
 CLAUDE.md            this brief
-AGENTS.md            the front page for OpenAI Codex: read CLAUDE.md first, then its own rules (D83)
+AGENTS.md            retired (D147): a short note sending any AI to CLAUDE.md (it was Codex's front page, D83)
 DECISIONS.md         language decisions and Claude's own decisions
 README.md            overview, progress log, dataset count
 requirements.txt     pinned dependencies (lark, with its hash)
@@ -5496,6 +5502,16 @@ lines of VBA (rule 9: about 60); accepted for now, revisit in March.
 
 The checks pass on Windows too (D146, 6 Dec 2026: Boss's PC, Python 3.11 from python.org). On Windows, `vclc all` writes
 `dist/*.bas` with Windows line endings: Git sees the same content, and `git restore dist` clears `git status`.
+The checks run in PowerShell and cmd as well as Git Bash: `vclc` and the validator expand `specs/*.vcl` themselves.
+
+**KRONOS always uses Claude Code (D147, Boss, 6 Dec 2026; the company and IT approved Claude).** `ClaudeAI` in
+`compiler/kronos_ai.py` replaced `CodexAI`: `claude -p --output-format stream-json --verbose --tools ""
+--no-session-persistence --safe-mode --strict-mcp-config --disable-slash-commands --permission-prompts none`, the prompt
+on stdin, `claude auth status` before the first call, a stop at the first `api_retry` with no HTTP status (no
+connection), `taskkill /T` by PID on Windows (never by name: the Claude desktop app has its own claude.exe). Checked
+against the real Claude Code 2.1.337 on Boss's PC (signed in: a ping answered OK; signed out and offline: the plain
+messages at once); the Windows CI job is `claude-check`, and a release needs it. Settings saved with Codex move over by
+themselves (the privacy tick is asked again). The guide (`docs/kronos-app-guide.md`) has the install and sign-in steps.
 
 Known gaps of KRONOS Offline version 6 on the real samples (21 Nov 2026, D125, `docs/known-gaps.md`): a recipe that writes over a
 formula gives no warning; the look-alike WPS form doesn't match the real forms' rows; a Word marker inside a table cell is
@@ -5512,7 +5528,7 @@ language gaps, 1 too close to a held-out item). Claude's score on the 5 new held
 KRONOS Offline version 8, a refresh with today's toolchain, prompt and library (D143), is published as the
 release `kronos-offline-v8` (main `3037f4d`, SHA-256 `d5578d88…`, D144). **For Boss: download version 8, then paste the
 prompt.** **KRONOS Offline version 9 is being built, part by part: History is done (D145); next the practice-run check, the
-corpus suggestion, Help, the Codex meaning check.** The corpus takes
+corpus suggestion, Help, the meaning check (Claude's since D147).** The corpus takes
 Word and two-workbook recipes (D137), and two small VCL 0.7 additions it needed are in (D138: a TEST passes a
 template sheet in quotes, `'Enq Summary'`; `REPEAT ... from=[]` removes a repeated part; Boss pastes the prompt again). The mutation scorer skips deliberate bugs
 that can change nothing in a Word recipe, and the benchmark scores Word jobs (D139).
@@ -5532,11 +5548,11 @@ corpus suggestion, Help), 9 storage S1, 10 the VCL memory and the day-one kit. F
 the updated prompt (VCL 0.7; D94, D97, D116) into the Orchestrator Project.
 
 **The model kit (Boss, 21 Nov 2026; `docs/ai-plan.md` "Stage C in detail", `train/README.md`, D124 to D128):** the plan for the open
-model is written (a small coder model in 4-bit, kept to KRONOS's job by LoRA, a grammar lock and a short prompt; an optional Codex
-meaning check on a proven recipe), and its code before March is done: the chat dataset (`train/make_dataset.py`: 1,935 examples,
+model is written (a small coder model in 4-bit, kept to KRONOS's job by LoRA, a grammar lock and a short prompt; an optional
+meaning check on a proven recipe, Claude's since D147), and its code before March is done: the chat dataset (`train/make_dataset.py`: 1,935 examples,
 split by pair, held-out items guarded), VCL's grammar for the offline runner (`train/vcl.gbnf`: accepts all 154 recipes), the QLoRA
 tuning script and the 4-bit export (written and tested without a model, never run; a dry run unless `--go`; the first run in March
-is `--smoke`). Still to do before March: the benchmark (step 7), the Codex meaning check in KRONOS.exe and in KRONOS Offline version 9,
+is `--smoke`). Still to do before March: the benchmark (step 7), the meaning check in KRONOS.exe and in KRONOS Offline version 9,
 and the in-house glossary. The gaps in `docs/known-gaps.md` (D125) wait for Boss's go.
 
 Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
@@ -5615,7 +5631,7 @@ Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
    from the 135 training pairs (D103), and every training pair has three checked paraphrases (D104). Next: Phase 8,
    the benchmark (step 7). No training before March 2027.
 5. **The KGC KRONOS desktop app** (Boss asked on 30 Oct 2026; `docs/kronos-app.md`, D68 to D71): a
-   window where a person types a request; KRONOS asks ChatGPT Codex (the Codex CLI, `codex exec`,
+   window where a person types a request; KRONOS asks Claude Code (`claude -p`, no tools, D147; until then ChatGPT Codex, `codex exec`,
    read-only) for the VCL, then checks, tests and builds it, sends problems back for up to 2 more tries,
    lets the person edit the spec, and saves the .bas with import steps and a starter macro. Tkinter,
    one KRONOS.exe built by GitHub Actions; Boss's PC first, then the team on the company drive. Only the
@@ -5645,8 +5661,8 @@ Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
    with the tests (version 0.5, published, SHA-256 on its release page). The published 0.5 was checked again on 14 Nov 2026 (D84):
    the manual workflow `.github/workflows/check-release-exe.yml` downloads KRONOS.exe from a release, compares its SHA-256 and runs
    its `--self-test` on Windows; it passed. **Next: the pilot (Phase 4)**, once IT
-   approves KRONOS.exe and the Codex CLI: Boss reported the IT request done on 18 Nov 2026 (D101), and the pilot starts
-   when both are installed on his PC (not yet confirmed); the team version (Phase 5) follows the pilot. Still unproven, and what the pilot is for: Codex's
+   approves KRONOS.exe and the Claude Code CLI (D147): Boss reported the IT request done on 18 Nov 2026 (D101), and the pilot starts
+   when both are installed on his PC (not yet confirmed); the team version (Phase 5) follows the pilot. Still unproven, and what the pilot is for: Claude Code's
    real reply to the Orchestrator prompt, and any macro running in real Excel. The parallel session is gone; this is the only session on the repo.
 6. **KRONOS Offline** (Boss decided on 14 Nov 2026; `docs/kronos-offline.md`, D86): KRONOS in the browser with nothing
    installed, so it can reach the locked-down PC while KRONOS.exe waits for IT. Boss unzips a folder and double-clicks
@@ -5752,7 +5768,7 @@ section 8 is kept current):
 | Mutation score, TEST assertions only | 89.0% of 438 deliberate bugs caught (was 68% at the start) |
 | Mutation score, whole-workbook comparison | 95.4% (418 of 438); 19 of the 20 survivors are equivalent mutants (D14, D24), 1 is a small task_11 fixture gap (D24) |
 | VBA lint (the compile errors Excel would raise) | 0 problems in 1,850 lines |
-| Unit tests | 612 pass (6 skipped without a display or the Codex CLI) |
+| Unit tests | 612 pass (6 skipped without a display or the AI's CLI) |
 
 ##### Honest limits
 
@@ -5840,17 +5856,17 @@ its item 2 (the rest of revision 3) is item 5, its item 3 (CALL and BUILD) is it
    checkpoints and models on the 300 GB reserved for KRONOS there; models trained on real data never leave
    that PC (D91, `docs/kronos-storage-plan.md`).
 9. **The KGC KRONOS desktop app** (Boss asked on 30 Oct 2026; `docs/kronos-app.md`, D68 to D71):
-   a window where a person types a request; KRONOS asks ChatGPT Codex (the Codex CLI) for the VCL,
+   a window where a person types a request; KRONOS asks Claude Code (the Claude Code CLI, D147; ChatGPT Codex before it) for the VCL,
    proves it with this toolchain, sends problems back for up to 2 more tries, and saves the VBA
    module with a starter macro. Tkinter, one KRONOS.exe built by GitHub Actions; Boss's PC first,
    then the team on the company drive. It comes before corpus batch 3 (D71), and from March 2027
-   our own model replaces Codex behind the same window (D31). Phase 0, the design, is merged (PR #58);
+   our own model replaces Claude Code behind the same window (D31). Phase 0, the design, is merged (PR #58);
    Phase 1, the engine and `vclc ask`, is done (D72). Phase 2, the window, comes before everything
    else (D74): a four-step wizard (Ask, Questions, Review, Save) in PRs 2.0 to 2d (2.0, 2a the engine
    hooks and the controller, 2b the window, 2c Settings, History, Help and the Recipe window, and 2d
    Suggest for the corpus are done; D75 to D78: the window is complete). Phase 3, KRONOS.exe built on
    Windows with its self-test, a release workflow and the guide, is done (D79). Next is the pilot
-   (Phase 4), once IT approves KRONOS.exe and the Codex CLI (the request is done, D101). Since D98 to D100
+   (Phase 4), once IT approves KRONOS.exe and the Claude Code CLI (the request is done, D101; Claude approved, D147). Since D98 to D100
    every compiled macro also runs in the VBA simulator against its TESTs (`vclc sim`).
 
 ### `docs/ai-plan.md`
@@ -5874,8 +5890,8 @@ new PC arrives in March 2027.
 > 7 billion parameters) tuned with LoRA on our data and run in 4-bit, offline, on the new PC. No giant model is trimmed.
 
 What the model learns from is still ours (D25): in-house data only. Since D70,
-in-house also covers a spec that ChatGPT Codex wrote through the KGC KRONOS app and the toolchain
-proved; Codex writes data, never part of the model.
+in-house also covers a spec that the AI behind the KGC KRONOS app wrote and the toolchain proved (Claude Code
+since D147, ChatGPT Codex before it); that AI writes data, never part of the model.
 
 Why:
 - The compiler already turns VCL into VBA without mistakes. A model doing the same job could
@@ -5896,7 +5912,7 @@ Why:
 ##### The flow
 
 The KGC KRONOS desktop app (`docs/kronos-app.md`, D68) is where this flow lives. Until our model
-is ready, ChatGPT Codex writes the VCL behind the same window; from March 2027 our model takes its
+is ready, Claude Code writes the VCL behind the same window (D147); from March 2027 our model takes its
 place.
 
 ```text
@@ -5906,7 +5922,7 @@ Boss types a task in plain English (in the KRONOS window)
   -> the compiler writes the VBA (ForgeLib calls, lint-clean)
   -> Boss pastes it into Excel
 No try passes  -> repair mode, with the error messages
-Still failing  -> the task goes to Claude (the Orchestrator), Codex or Boss
+Still failing  -> the task goes to Claude (the Orchestrator, or Claude Code through KRONOS) or Boss
 ```
 
 ##### How VCL's structure helps
@@ -5946,8 +5962,9 @@ every check updated together. None starts before the MVP is done.
 - **Paraphrases:** the same task written several ways, by Claude through our pipeline, so the
   model learns how Boss words things.
 - **Repairs:** made automatically from mutants and the errors they cause, in large numbers.
-- **Codex through KRONOS (D70):** a spec ChatGPT Codex wrote for a request typed into the KRONOS
-  app, once it passes every corpus gate, marked `"source": "codex via KRONOS"`. While the repo is
+- **Claude Code through KRONOS (D70, D147):** a spec Claude Code wrote for a request typed into the KRONOS
+  app, once it passes every corpus gate, marked `"source": "claude via KRONOS"` (before D147 the writer was
+  ChatGPT Codex, `"codex via KRONOS"`). While the repo is
   public, only practice requests with invented data, added through a reviewed PR. From March 2027
   KRONOS lives on the new PC's 300 GB (D91): real requests and their proven recipes may become
   training data there, in `KRONOS\train\data`, never on GitHub, and a model trained on them never
@@ -5968,7 +5985,7 @@ proven specs; paraphrases and mutants help multiply them.
 | B | Before March (cloud) | Grow VCL from the NOTE count; grow the data to thousands of proven specs |
 | C | March 2027 (new PC) | Two candidates, English -> VCL with grammar-constrained output, scored on the benchmark (D102): A, a tokenizer and a model trained from zero (up to about 350 million parameters); B, a small open-weight model tuned with LoRA (up to about 7 billion) |
 | D | After C | Add repair. The model is used only when it passes enough benchmark tasks; Claude stays the Orchestrator until then |
-| E | From item 5 (now) | Daily use: the KGC KRONOS desktop app (`docs/kronos-app.md`, D68). Boss types a task and gets proven VBA; Codex writes the VCL until our model passes the benchmark |
+| E | From item 5 (now) | Daily use: the KGC KRONOS desktop app (`docs/kronos-app.md`, D68). Boss types a task and gets proven VBA; Claude Code writes the VCL until our model passes the benchmark (D147) |
 
 Stages A and B fit today's rules (no training before March), and they make the data valuable
 even if the model takes longer than planned.
@@ -5984,7 +6001,8 @@ into the 30 GB kept free.
 Boss, 21 Nov 2026: "trim, translate, etc. an open source AI model for KRONOS so that it is capable of translating user
 request to VCL and asking Codex to recheck if VCL is correct." His answers: shrink the file, not a big model cut down;
 tune it for mechanical engineering and welding work, without what KRONOS doesn't need; its job is English to VCL; Codex
-checks the meaning, as an option; prepare now, train in March 2027.
+checks the meaning, as an option; prepare now, train in March 2027. (Since D147 Claude Code does Codex's part
+here: the meaning check below is Claude's.)
 
 **The base model.** Qwen2.5-Coder-7B-Instruct is the main candidate and Qwen2.5-Coder-1.5B-Instruct the fast one; the
 benchmark picks. Both are Apache 2.0 today; not every size in that family is, so each file's licence, model card and
@@ -6007,24 +6025,24 @@ the way the paraphrases are (D104). No downloaded welding or engineering dataset
 are never trained on (D106). From March, Boss's real proven runs join the data on the new PC (D91).
 
 **The meaning check.** The toolchain proves a recipe parses, type-checks, passes its TESTs and touches only what it
-says. It can't prove the recipe does what the person meant. So, as an option, after the proof KRONOS asks Codex: here
-is the request, here is the proven recipe and what it changes; do they match? Codex answers in a fixed format, MATCH
+says. It can't prove the recipe does what the person meant. So, as an option, after the proof KRONOS asks Claude: here
+is the request, here is the proven recipe and what it changes; do they match? Claude answers in a fixed format, MATCH
 or MISMATCH with its reasons, and Review shows the answer. Rules:
 - It runs only on a recipe the toolchain has already proven. A MATCH never lets an unproven recipe through, and a
   MISMATCH never changes a recipe by itself: the person decides, or sends it back for a new try.
-- It sends what already goes to Codex, the request and a recipe, and never a file (D69).
-- KRONOS works without it: no Codex, no check, and Review says so.
-- In KRONOS.exe it is a call through the Codex CLI, as the writing step is. In KRONOS Offline it is a text to copy
+- It sends what already goes to Claude, the request and a recipe, and never a file (D69).
+- KRONOS works without it: no Claude Code, no check, and Review says so.
+- In KRONOS.exe it is a call through the Claude Code CLI, as the writing step is. In KRONOS Offline it is a text to copy
   into the AI chat and a box to paste the answer (version 9).
-- Today Codex checks recipes Codex wrote. From March it checks our model's.
+- Today Claude checks recipes Claude wrote. From March it checks our model's.
 
 **The checker is scored too.** The data generator's contrast examples (D103) are recipes that are valid but mean the
-wrong thing. The benchmark counts how many of them Codex's check catches, and how often it wrongly says MISMATCH to a
+wrong thing. The benchmark counts how many of them Claude's check catches, and how often it wrongly says MISMATCH to a
 right recipe. That tells us how far a MATCH can be trusted.
 
 **Before March, in the cloud (one PR each; nothing is downloaded and no model is run):**
 1. this design;
-2. the benchmark, `vclc bench` (Stage A Phase 8, Boss's step 7), with today's Codex as the baseline, then the
+2. the benchmark, `vclc bench` (Stage A Phase 8, Boss's step 7), with Claude as the baseline (D136), then the
    checker's score;
 3. the meaning check in KRONOS.exe (`kronos_engine.py`, `kronos_ai.py`, Review in `app/`), tested with the fake AI;
 4. the meaning check in KRONOS Offline, as part of version 9;
@@ -6035,11 +6053,11 @@ right recipe. That tells us how far a MATCH can be trusted.
    possible without a card, never run). The first run in March is the script's `--smoke` option.
 
 **In March, on the new PC:** download the base models (IT), tune them, score them beside candidate A on the benchmark,
-and use the best only once it passes. Until then, and whenever it fails, Codex stays the writer.
+and use the best only once it passes. Until then, and whenever it fails, Claude Code stays the writer (D147).
 
 ##### What doesn't change
 
-- D25: everything the model learns from is ours; no outside data or retrieval. D70 only adds proven Codex specs to
+- D25: everything the model learns from is ours; no outside data or retrieval. D70 only adds specs the KRONOS app's AI wrote and the toolchain proved to
   what counts as in-house data, and D102 only allows a small open model's weights as a starting point.
 - The compiler and ForgeLib stay the core, and the reference for what VBA a spec means.
 - Running anything in Excel stays optional and never blocks work.
@@ -6078,11 +6096,11 @@ Registers: `bom`, `grn`, `weld_log`, `nde`, `ncr`, `itp`, `welder_quals`, `calib
    a two-register reconcile, a request with an edge (blank cells, text numbers, repeats, a re-run).
 2. **The spec.** A helper that sees only `vcl/orchestrator_prompt.txt` and the request writes the spec, as the
    claude.ai Orchestrator would. It may run the toolchain and fix its spec up to two rounds. A second source,
-   once the KGC KRONOS app works (`docs/kronos-app.md`, D70): a spec ChatGPT Codex wrote for a request typed
+   once the KGC KRONOS app works (`docs/kronos-app.md`, D70): a spec Claude Code (ChatGPT Codex before D147) wrote for a request typed
    into KRONOS, with the same prompt and the same two repair rounds. KRONOS offers it as a candidate
    ("Suggest for the corpus", D78: the person confirms the request used invented data, and the candidate
    passes the same gates except the register and family); it is stored only from a practice request, through
-   `corpus-add` with `--registers`, `--family` and `--source "codex via KRONOS"` in a reviewed PR, and never
+   `corpus-add` with `--registers`, `--family` and `--source "claude via KRONOS"` in a reviewed PR, and never
    into `data/eval/`.
 3. **The gates** (`corpus-add` stops at the first one that fails):
    - the spec is valid with no warnings (meta.json may accept a named warning, such as V053), VCL 0.6, with

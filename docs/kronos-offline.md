@@ -53,8 +53,8 @@ Start KRONOS (Windows).bat  ->  server/serve.mjs | serve.py | serve.ps1  ->  htt
   `packaging/kronos.spec`, byte for byte (a test checks it). Never fork or edit the toolchain for the browser: if a
   module needs a change to run there, make it in the shared module, so KRONOS.exe and the browser keep passing the
   same tests. Phase 1 needed no change at all.
-- **What can't run in the browser:** tkinter (the window), and subprocess and threading for Codex. Importing
-  `kronos_ai` is fine there; only using Codex would fail. The browser's "AI" is Boss's copy and paste (Phase 2),
+- **What can't run in the browser:** tkinter (the window), and subprocess and threading for Claude Code. Importing
+  `kronos_ai` is fine there; only using Claude Code would fail. The browser's "AI" is Boss's copy and paste (Phase 2),
   using the engine's own message builders and retry logic.
 - **Identical results.** `kronos_web.check` returns one canonical JSON text: under Pyodide in Node.js it must equal
   normal Python's, as a string, for the 12 specs, the examples and a few broken replies (validator messages, TEST
@@ -314,8 +314,8 @@ deleted row moves the rows below it, so time grows with the square of the rows: 
 - Step 1, Ask: the request box, with KRONOS's EXAMPLE and TIPS. Then "Copy request for the Orchestrator" (Boss's
   claude.ai Orchestrator project has KRONOS's instructions as its project instructions, so this copies the request
   and the conversation so far only; if `vcl/orchestrator_prompt.txt` is newer than what Boss last put in that
-  project, tell him in one line, with the exact clicks to update it) and "Copy request with instructions (ChatGPT or
-  a new chat)" (the Orchestrator prompt and the request as one message, exactly what KRONOS sends Codex today). One
+  project, tell him in one line, with the exact clicks to update it) and "Copy request with instructions (a new Claude
+  chat)" (the Orchestrator prompt and the request as one message, exactly what KRONOS sends Claude Code, D147). One
   short line of steps: paste it into the AI chat, copy the AI's whole reply, paste it below. A large "Paste the AI's
   reply" box, and "Check the reply". The message with instructions is about 48 KB: call
   `navigator.clipboard.writeText` inside the click handler, and fall back to selecting the text in a box for Ctrl+C.
@@ -336,8 +336,8 @@ deleted row moves the rows below it, so time grows with the square of the rows: 
 How version 4 does it (D89):
 
 - **One engine with KRONOS.exe.** `compiler/kronos_wizard.py` drives KRONOS.exe's own `kronos_engine.Run`; only the AI is new:
-  `PasteAI` answers with the reply Boss pasted, and with none it stops the run where KRONOS.exe would wait for Codex. So the
-  message "with instructions" is exactly what KRONOS.exe sends Codex (`kronos_ai.render`), the repair message, the 3 tries a
+  `PasteAI` answers with the reply Boss pasted, and with none it stops the run where KRONOS.exe would wait for Claude Code. So the
+  message "with instructions" is exactly what KRONOS.exe sends Claude Code (`kronos_ai.render`), the repair message, the 3 tries a
   turn, the 3 questions, the best attempt and the saved .bas and practice .bas are KRONOS.exe's, byte for byte (tested).
   "for the Orchestrator" copies only the newest message, since that chat already holds the instructions and the conversation.
 - **Copying.** "Write the message for the AI" first asks Python for both texts, so each Copy button copies inside its own

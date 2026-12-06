@@ -69,7 +69,7 @@ CASES = {p.name: p for p in [*sorted((ROOT / "specs").glob("*.vcl")), *sorted((R
 
 
 def need(reason):
-    """Skip here, fail in CI (KRONOS_OFFLINE_REQUIRED=1), as KRONOS_LIVE_CODEX does for the Codex tests."""
+    """Skip here, fail in CI (KRONOS_OFFLINE_REQUIRED=1), as KRONOS_LIVE_CLAUDE does for the Claude Code tests."""
     if REQUIRED:
         raise AssertionError(f"KRONOS_OFFLINE_REQUIRED=1, but {reason}")
     raise unittest.SkipTest(reason)
@@ -908,7 +908,7 @@ class InTheBrowser(unittest.TestCase):
                 page.wait_for_selector("#tips li", timeout=60000)
                 self.assertIn("3.11.3 in this browser (Pyodide 0.24.1)", page.text_content("#python"))
                 self.assertIn("Name the sheets", page.text_content("#tips"))
-                # 1 Ask: the message with instructions is exactly what KRONOS.exe sends Codex
+                # 1 Ask: the message with instructions is exactly what KRONOS.exe sends Claude Code
                 page.fill("#request", REQUEST)
                 page.click("#write-message")
                 page.wait_for_selector("#ai-panel-ask .copy-instructions", timeout=120000)

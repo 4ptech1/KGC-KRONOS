@@ -29,7 +29,7 @@ names or option names: the validator's catalogue does.
 **What is in the dataset.** `write` examples: a request (the original and each of its 3 paraphrases) to the proven
 recipe. `repair` examples: the request, a recipe that did not pass and the toolchain's messages, to the proven recipe;
 every real failed try is kept and at most 10 mutants per pair (`--repairs-per-pair`). The contrast examples are not
-training data: they score the Codex meaning check.
+training data: they score the meaning check (Claude's, D147).
 
 **What is never in it.** The held-out pairs in `data/eval` (the export stops if one turns up), the real KGC samples, and
 anything not made by this repo's tools. The split into train and validation is by pair, so validation is never a recipe

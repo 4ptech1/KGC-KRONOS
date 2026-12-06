@@ -1,14 +1,15 @@
 """KRONOS Offline's wizard (D89): KRONOS.exe's own engine, with the AI step done by copy and paste.
 
-A browser can't start Codex, so the person copies KRONOS's message into an AI chat and pastes the AI's reply back.
+A browser can't start Claude Code, so the person copies KRONOS's message into an AI chat and pastes the AI's reply
+back.
 Everything else is kronos_engine.Run exactly as KRONOS.exe uses it: the conversation, read_reply, prove, the repair
 messages, MAX_TRIES and MAX_QUESTIONS, the best attempt, the saved .bas and its practice run. Only the AI is new:
 PasteAI answers with the reply the person pasted, and with none it says "waiting", so the run stops where KRONOS.exe
-would wait for Codex.
+would wait for Claude Code.
 
     wizard = Wizard(data_folder, today)
     wizard.ask(id, request)                 # a new run; it waits for the AI's first reply
-    wizard.message(id, instructions=True)   # what to copy: the prompt and the whole conversation, as Codex gets it
+    wizard.message(id, instructions=True)   # what to copy: the prompt and the whole conversation, as Claude Code gets it
     wizard.paste(id, reply)                 # the AI's reply: a question, or a recipe proven (or repaired up to 3 tries)
     wizard.answer(id, text)                 # the person's answer to the AI's question
     wizard.recipe(id, text, file)           # a recipe read from a file, proven with no AI
@@ -94,8 +95,8 @@ class Wizard:
 
     def message(self, id, instructions=True):
         """What the person copies to the AI. With instructions: the Orchestrator prompt and the whole conversation,
-        exactly what KRONOS.exe sends Codex. Without (the claude.ai Orchestrator, which holds the instructions and the
-        conversation): only the newest message."""
+        exactly what KRONOS.exe sends Claude Code. Without (the claude.ai Orchestrator, which holds the instructions and
+        the conversation): only the newest message."""
         run = self._run(id)
         conversation = run.conversation()
         if not conversation or conversation[-1]["role"] != "user":

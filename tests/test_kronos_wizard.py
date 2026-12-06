@@ -1,7 +1,7 @@
 """KRONOS Offline's wizard (D89): compiler/kronos_wizard.py drives KRONOS.exe's own engine with copy and paste.
 
-The big check: for the same replies, the wizard gives the AI exactly the messages KRONOS.exe gives Codex, and saves
-exactly the .bas KRONOS.exe saves.
+The big check: for the same replies, the wizard gives the AI exactly the messages KRONOS.exe gives Claude Code, and
+saves exactly the .bas KRONOS.exe saves.
 """
 import datetime as dt
 import json
