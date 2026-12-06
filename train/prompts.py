@@ -1,8 +1,9 @@
 """The prompts the tuned model is trained on and, from March 2027, run with (D124).
 
 They are short and fixed on purpose: the model learns VCL from its tuning, so it needs none of the long Orchestrator
-prompt (`vcl/orchestrator_prompt.txt`), which is for Claude and Codex. The text a trained model sees must be the text
-it is trained on, so KRONOS's model adapter (March 2027) builds its prompts with these two functions, never its own.
+prompt (`vcl/orchestrator_prompt.txt`), which is for Claude (the Orchestrator, and Claude Code through KRONOS). The
+text a trained model sees must be the text it is trained on, so KRONOS's model adapter (March 2027) builds its prompts
+with these two functions, never its own.
 
 The model's whole reply is the recipe: no code fence, no explanation (the grammar-locked generator, `docs/ai-plan.md`,
 allows nothing else). A repair is one turn, not a conversation: the request, the recipe that did not pass and the

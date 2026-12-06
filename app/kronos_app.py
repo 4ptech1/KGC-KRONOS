@@ -3,7 +3,7 @@
     python app/kronos_app.py [--data DIR] [--ai fake --replies FILE] [--today YYYY-MM-DD]
     python app/kronos_app.py --smoke     one practice request through all four steps, then close
 
-A four-step wizard: 1 Ask, 2 Questions (only when Codex asks), 3 Review, 4 Save. The window holds no
+A four-step wizard: 1 Ask, 2 Questions (only when Claude asks), 3 Review, 4 Save. The window holds no
 logic: it shows what app/kronos_controller.py says and calls its methods. While the AI or the checks
 work, a panel covers the step with what is happening and a Cancel button; the window reads the
 controller's events every 100 ms, so it never freezes. --smoke opens the window with the practice AI,
@@ -33,9 +33,9 @@ from vcl_pilot import expected_lines  # noqa: E402
 from kronos_dialogs import HelpDialog, HistoryDialog, PracticeDialog, RecipeWindow, SettingsDialog  # noqa: E402
 
 VERSION = "0.5"
-SIGNED_IN_WORDS = {True: "Codex is signed in",   # the first-run checklist, from `codex login status` (D80)
-                   False: "Codex isn't signed in: open a Command Prompt, type codex login and sign in",
-                   None: "KRONOS couldn't tell whether Codex is signed in: Test Codex will show it"}
+SIGNED_IN_WORDS = {True: "Claude Code is signed in",   # the first-run checklist, from `claude auth status` (D147)
+                   False: "Claude Code isn't signed in: open a Command Prompt, type claude auth login and sign in",
+                   None: "KRONOS couldn't tell whether Claude Code is signed in: Test Claude will show it"}
 STEP_NAMES = {"ask": "Ask", "question": "Questions", "review": "Review", "save": "Save"}
 COLOURS = {"bg": "#f4f6f8", "panel": "#ffffff", "text": "#1d2733", "muted": "#5b6a79", "line": "#d4dbe2",
            "accent": "#1f5f99", "ok_bg": "#e5f3ea", "ok": "#1e6b3a", "warn_bg": "#fdf3df", "warn": "#8a5300",
@@ -150,7 +150,7 @@ class App:
     def build_ask(self):
         f = self.page()
         ttk.Label(f, text="What should Excel do?", style="Head.TLabel").pack(anchor="w")
-        self.label(f, "Describe the job in plain words. Codex writes a recipe, KRONOS tests it on practice "
+        self.label(f, "Describe the job in plain words. Claude writes a recipe, KRONOS tests it on practice "
                       "data, and you get a macro to import into Excel.", "Muted.TLabel").pack(anchor="w", pady=(2, 10))
         self.request_box = self.text_box(f, 7)
         self.request_box.pack(fill="x")
@@ -689,7 +689,7 @@ class App:
         return self.open("recipe", lambda: RecipeWindow(self))
 
     def run_test(self, label, button):
-        """Test Codex (one call): shows the answer, or what is wrong in plain words, in label."""
+        """Test Claude (one call): shows the answer, or what is wrong in plain words, in label."""
         try:
             self.c.test_ai()
         except ValueError as exc:
@@ -726,8 +726,8 @@ class App:
         looking.pack(anchor="w")
         controls = tk.BooleanVar(value=c.settings["data_controls_confirmed"])
         practice = tk.BooleanVar(value=c.settings["practice_confirmed"])
-        ttk.Checkbutton(win, variable=controls, text='I turned off "Improve the model for everyone" (ChatGPT > '
-                        'Settings > Data Controls)').pack(anchor="w", pady=(12, 0))
+        ttk.Checkbutton(win, variable=controls, text='I turned off "Help improve Claude" (claude.ai > Settings > '
+                        'Privacy)').pack(anchor="w", pady=(12, 0))
         self.label(win, f"KRONOS keeps its records in {c.data}", "Muted.TLabel", wrap=560).pack(anchor="w",
                                                                                               pady=(8, 0))
         ttk.Checkbutton(win, variable=practice, text="I'll use practice requests with invented data only, for now"
@@ -747,23 +747,23 @@ class App:
             """Show what the controller found (it looked on its worker thread, so the window never froze)."""
             looking.destroy()
             seen = dict((item, (ok, why)) for item, ok, why in items)
-            (found, detail), (flags_ok, flags) = seen["codex_found"], seen["codex_flags"]
-            signed, said = seen["codex_signed_in"]
+            (found, detail), (flags_ok, flags) = seen["claude_found"], seen["claude_flags"]
+            signed, said = seen["claude_signed_in"]
             mark = lambda ok: "?" if ok is None else "\u2713" if ok else "\u2717"   # noqa: E731
-            if c.ai_label == "Codex":
-                self.label(found_frame, f"{mark(found)}  Codex is installed: {detail}", wrap=560).pack(anchor="w")
+            if c.ai_label == "Claude":
+                self.label(found_frame, f"{mark(found)}  Claude Code is installed: {detail}", wrap=560).pack(anchor="w")
                 if found:
                     self.label(found_frame, f"{mark(flags_ok)}  Its command line works with this version"
                                + ("" if flags_ok else f": {flags}"), wrap=560).pack(anchor="w")
                     self.label(found_frame, f"{mark(signed)}  " + SIGNED_IN_WORDS[signed]
                                + (f" ({said})" if said and signed is not True else ""), wrap=560).pack(anchor="w")
-                    test_btn = ttk.Button(found_frame, text="Test Codex (optional, uses one call)")
+                    test_btn = ttk.Button(found_frame, text="Test Claude (optional, uses one call)")
                     test_btn.pack(anchor="w", pady=(8, 0))
                     test_label = self.label(found_frame, "", wrap=560)
                     test_label.pack(anchor="w", pady=(4, 0))
                     test_btn.configure(command=lambda: self.run_test(test_label, test_btn))
             else:
-                self.label(found_frame, "\u2713  The practice AI is ready (practice runs need no Codex)",
+                self.label(found_frame, "\u2713  The practice AI is ready (practice runs need no Claude)",
                            wrap=560).pack(anchor="w")
 
         def wait_for_items():
@@ -800,10 +800,10 @@ def smoke(app, out):
     def settings_open():
         held["settings"] = d = app.open_settings()
         d.show_recipe.set(True)
-        d.test()   # Test Codex: one call to the practice AI
+        d.test()   # Test Claude: one call to the practice AI
 
     def settings_save():
-        need(c.test_result and c.test_result[0], "Test Codex did not answer")
+        need(c.test_result and c.test_result[0], "Test Claude did not answer")
         held["settings"].save()
         need(c.settings["show_recipe"] and "settings" not in app.dialogs, "Settings did not save")
 
@@ -912,7 +912,7 @@ def parse_args(argv):
     ap = argparse.ArgumentParser(prog="kronos_app", description="KGC KRONOS: a request in plain words to a proven "
                                                                 "Excel macro.")
     ap.add_argument("--data", help="the data folder (default: Documents/KGC KRONOS)")
-    ap.add_argument("--ai", choices=("codex", "fake"))
+    ap.add_argument("--ai", choices=("claude", "fake"))
     ap.add_argument("--replies", help="the practice AI's replies: a JSON list of strings")
     ap.add_argument("--today", type=datetime.date.fromisoformat, help="pins TODAY for the tests")
     ap.add_argument("--smoke", "--self-test", dest="smoke", action="store_true",

@@ -1,7 +1,7 @@
 """The KGC KRONOS engine (item 5 Phase 1, docs/kronos-app.md, D68 to D72): from a request in plain
 English to a proven VBA module, without a window.
 
-    python compiler/vclc.py ask "<request>" [--ai codex|fake] [--replies FILE] [--data DIR]
+    python compiler/vclc.py ask "<request>" [--ai claude|fake] [--replies FILE] [--data DIR]
         [--answer TEXT]... [--arg NAME=VALUE]... [--today YYYY-MM-DD] [--mutation] [--check-ai]
 
 An AI (kronos_ai.py) writes the VCL. Everything after that is this repo's offline toolchain, called
@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from resources import ROOT  # noqa: E402
 from errcodes import code_of, coded, tag  # noqa: E402
-from kronos_ai import CODEX_COMMAND, CODEX_TIMEOUT, AiError, CodexAI, FakeAI  # noqa: E402
+from kronos_ai import CLAUDE_COMMAND, CLAUDE_TIMEOUT, AiError, ClaudeAI, FakeAI  # noqa: E402
 from validator import MODIFIES_RE, ai_texts, validate_text  # noqa: E402
 from vba_lint import lint, public_helpers  # noqa: E402
 from vcl_corpus import make_candidate  # noqa: E402
@@ -306,7 +306,7 @@ def repair_message(reply, proof):
 
 
 def fix_message(proof):
-    """What goes to the AI with a spec the person edited and that is not proven (Ask Codex to fix, D74)."""
+    """What goes to the AI with a spec the person edited and that is not proven (Ask Claude to fix, D74, D147)."""
     return ("I edited your spec by hand. Here it is with the toolchain's messages, as vclc prints them. Fix "
             "every problem, keep my changes where you can, and reply with the whole corrected spec in one vcl "
             "code block.\n\n```vcl\n" + proof.spec + "```\n\n" + "\n".join(feedback(proof)))
@@ -887,7 +887,7 @@ class Run:
 
 # ---------- settings and the AI ----------
 
-SETTINGS = {"ai": "codex", "codex_command": CODEX_COMMAND, "codex_timeout": CODEX_TIMEOUT,
+SETTINGS = {"ai": "claude", "claude_command": CLAUDE_COMMAND, "claude_timeout": CLAUDE_TIMEOUT,
             # the window (D74): the recipe and test strength are off by default; the first-run checklist's
             # two ticks; where Save suggests putting the module ("" is <data folder>/macros)
             "show_recipe": False, "measure_strength": False, "data_controls_confirmed": False,
@@ -896,14 +896,14 @@ FLAGS = ("show_recipe", "measure_strength", "data_controls_confirmed", "practice
 
 
 def check_settings(settings, where="settings"):
-    if settings["ai"] not in ("codex", "fake"):
-        raise ValueError(f"the ai setting must be codex or fake, got {settings['ai']!r}")
-    if not (isinstance(settings["codex_command"], list) and settings["codex_command"]
-            and all(isinstance(a, str) for a in settings["codex_command"])):
-        raise ValueError("codex_command must be a list of strings, starting with the program")
-    if isinstance(settings["codex_timeout"], bool) or not isinstance(settings["codex_timeout"], int) \
-            or not 10 <= settings["codex_timeout"] <= 3600:
-        raise ValueError("codex_timeout must be a whole number of seconds from 10 to 3600")
+    if settings["ai"] not in ("claude", "fake"):
+        raise ValueError(f"the ai setting must be claude or fake, got {settings['ai']!r}")
+    if not (isinstance(settings["claude_command"], list) and settings["claude_command"]
+            and all(isinstance(a, str) for a in settings["claude_command"])):
+        raise ValueError("claude_command must be a list of strings, starting with the program")
+    if isinstance(settings["claude_timeout"], bool) or not isinstance(settings["claude_timeout"], int) \
+            or not 10 <= settings["claude_timeout"] <= 3600:
+        raise ValueError("claude_timeout must be a whole number of seconds from 10 to 3600")
     bad = [k for k in FLAGS if not isinstance(settings[k], bool)]
     if bad:
         raise ValueError(f"{where}: {', '.join(bad)} must be true or false")
@@ -916,13 +916,28 @@ def load_settings(data):
     settings = {k: (list(v) if isinstance(v, list) else v) for k, v in SETTINGS.items()}
     path = Path(data) / "settings.json"
     if path.exists():
-        loaded = json.loads(path.read_text(encoding="utf-8"))
+        loaded = from_codex(json.loads(path.read_text(encoding="utf-8")))
         unknown = sorted(set(loaded) - set(SETTINGS))
         if unknown:
             raise ValueError(f"{path}: unknown settings {', '.join(unknown)}")
         settings.update(loaded)
     check_settings(settings, str(path))
     return settings
+
+
+def from_codex(loaded):
+    """Settings saved while KRONOS used Codex move to Claude Code (D147): the time limit is kept, the old command
+    line is dropped, and the privacy tick is asked again, because it was about ChatGPT's setting."""
+    old_keys = {"codex_command", "codex_timeout"}
+    if not isinstance(loaded, dict) or not (old_keys & set(loaded) or loaded.get("ai") == "codex"):
+        return loaded
+    moved = {k: v for k, v in loaded.items() if k not in old_keys}
+    if "codex_timeout" in loaded and "claude_timeout" not in moved:
+        moved["claude_timeout"] = loaded["codex_timeout"]
+    if moved.get("ai") == "codex":
+        moved["ai"] = "claude"
+    moved["data_controls_confirmed"] = False
+    return moved
 
 
 def save_settings(data, settings):
@@ -938,8 +953,8 @@ def make_ai(settings, data, replies=None):
         if replies is None:
             raise ValueError("the fake AI needs its replies (--replies FILE)")
         return FakeAI(replies)
-    return CodexAI(Path(data) / "codex", PROMPT.read_text(encoding="utf-8"), settings["codex_command"],
-                   settings["codex_timeout"])
+    return ClaudeAI(Path(data) / "claude", PROMPT.read_text(encoding="utf-8"), settings["claude_command"],
+                    settings["claude_timeout"])
 
 
 # ---------- vclc ask ----------
@@ -962,7 +977,7 @@ def ask_person(prompt):
 def parse_args(argv):
     ap = argparse.ArgumentParser(prog="vclc ask", description="A request in plain English to a proven VBA module.")
     ap.add_argument("request", nargs="?", default="")
-    ap.add_argument("--ai", choices=("codex", "fake"))
+    ap.add_argument("--ai", choices=("claude", "fake"))
     ap.add_argument("--replies", help="the fake AI's replies: a JSON list of strings")
     ap.add_argument("--data", help="the data folder (default: Documents/KGC KRONOS)")
     ap.add_argument("--answer", action="append", default=[], help="an answer to the AI's next question")

@@ -1,9 +1,10 @@
 # KGC KRONOS: setup and first use
 
-For Boss, in plain steps. KRONOS is a window where you type what Excel should do in plain words. ChatGPT
-Codex writes a recipe, KRONOS tests it on practice data, and you get a macro file to import into Excel.
+For Boss, in plain steps. KRONOS is a window where you type what Excel should do in plain words. Claude
+(through Claude Code) writes a recipe, KRONOS tests it on practice data, and you get a macro file to import into
+Excel. Since D147 (6 Dec 2026) KRONOS uses only Claude Code; the company and IT have approved Claude.
 
-**You need, in this order:** IT's OK for two programs (step 1), the Codex tool signed in (steps 2 and 3),
+**You need, in this order:** IT's OK for two programs (step 1), Claude Code signed in (steps 2 and 3),
 KRONOS.exe (step 4). Then you try it (steps 5 to 8).
 
 Practice requests with invented data only, for now. KRONOS never opens, changes or runs your workbooks.
@@ -22,36 +23,46 @@ Send IT this message. Both are needed; nothing else is installed, and nothing ab
 >    - It writes only to `Documents\KGC KRONOS` (its records and the macro files it saves) and that temporary folder.
 >    - It makes **no network connection of its own**. It never opens, changes or runs Excel files, and never
 >      deletes or moves files.
-> 2. **The OpenAI Codex CLI**, OpenAI's own command-line tool, signed in with the user's ChatGPT account.
->    KRONOS starts it only to turn a typed request into a recipe. This is the only part that uses the internet:
->    the typed request (never a file) goes to OpenAI, over HTTPS. If the PC reaches the internet through a proxy,
->    the Codex CLI needs to be allowed through it. KRONOS was checked with Codex CLI version 0.166.0.
+> 2. **Claude Code**, Anthropic's own command-line tool (the npm package `@anthropic-ai/claude-code`; it needs
+>    Node.js), signed in with the user's Claude account. KRONOS starts it only to turn a typed request into a
+>    recipe, with all its tools turned off, so it cannot run commands or read files. This is the only part that uses
+>    the internet: the typed request (never a file) goes to Anthropic, over HTTPS. If the PC reaches the internet
+>    through a proxy, Claude Code needs to be allowed through it. KRONOS was checked with Claude Code CLI version
+>    2.1.337.
 >
-> Please tell us where KRONOS.exe may be saved and run from, and whether the Codex CLI may be installed and
-> reach OpenAI's servers.
+> Please tell us where KRONOS.exe may be saved and run from, and whether Claude Code may be installed and reach
+> Anthropic's servers.
 
-## 2. Install the Codex CLI and sign in
+## 2. Install Claude Code and sign in
 
-1. Install the Codex CLI the way IT approves, following **OpenAI's current instructions for the Codex CLI on
-   Windows** (search for "Codex CLI" on developers.openai.com). OpenAI changes these steps from time to time, and
-   I could not read their site while writing this guide, so I have not copied them here.
-2. Check it is installed. Click **Start**, type `cmd`, press **Enter** (a black window opens), type
-   `codex --version` and press **Enter**.
-   *Expected:* a version number. If it says the command is not found, close the black window, open a new one and
-   try again; if it still isn't found, the install did not finish.
-3. Sign in. In the same black window type `codex login` and press **Enter**. A browser page opens: sign in with
-   **your own ChatGPT account** (Plus or Pro).
-   *Expected:* the page, or the black window, says you are signed in.
-4. Check it. Type `codex login status` and press **Enter**.
-   *Expected:* a line saying you are logged in. If it says **Not logged in**, do step 3 again.
+1. If Node.js is not on the PC yet, install it the way IT approves (the LTS version from nodejs.org).
+2. Install Claude Code. Click **Start**, type `powershell`, press **Enter** (a blue window opens), type this and
+   press **Enter**:
 
-## 3. Turn off ChatGPT's "Improve the model for everyone"
+   ```powershell
+   npm.cmd install -g @anthropic-ai/claude-code
+   ```
 
-1. Open chatgpt.com and sign in.
-2. Click your name or picture, then **Settings**, then **Data controls**.
-3. Turn **Improve the model for everyone** to **off**.
+   *Expected:* after a minute or two, a line like "added 3 packages". (Type `npm.cmd`, not `npm`: Windows blocks the
+   short form in PowerShell.)
+3. Check it is installed. Click **Start**, type `cmd`, press **Enter** (a black window opens), type
+   `claude --version` and press **Enter**.
+   *Expected:* a version number, such as `2.1.337 (Claude Code)`. If it says the command is not found, close the
+   black window, open a new one and try again; if it still isn't found, the install did not finish.
+4. Sign in. In the same black window type `claude auth login` and press **Enter**. A browser page opens: sign in
+   with **your own Claude account** (Pro or Max) and click **Authorize**.
+   *Expected:* the black window says **Login successful**.
+   Never paste the code or link from that page into a chat: it is a one-time key to your account.
+5. Check it. Type `claude auth status` and press **Enter**.
+   *Expected:* a few lines with `"loggedIn": true`. If it says `"loggedIn": false`, do step 4 again.
 
-*Expected:* the switch shows off. (ChatGPT sometimes renames settings, so the words may differ slightly.)
+## 3. Turn off Claude's "Help improve Claude"
+
+1. Open claude.ai and sign in.
+2. Click your name or picture, then **Settings**, then **Privacy**.
+3. Turn **Help improve Claude** to **off**.
+
+*Expected:* the switch shows off. (Anthropic sometimes renames settings, so the words may differ slightly.)
 
 ## 4. Download KRONOS.exe
 
@@ -67,12 +78,12 @@ Send IT this message. Both are needed; nothing else is installed, and nothing ab
 1. Double-click **KRONOS.exe**. The first start takes a few seconds, because it unpacks itself.
 2. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**. (If IT blocks it,
    stop and tell IT; see "If something goes wrong".)
-3. A window **Before you start** opens. *Expected:* a tick next to "Codex is installed", "Its command line works
-   with this version" and "Codex is signed in". (A cross next to the last one: sign in again as in section 2,
-   then reopen KRONOS.)
-4. Optional: click **Test Codex**. It makes one short call. *Expected:* "Codex answered, so it is installed and
+3. A window **Before you start** opens. *Expected:* a tick next to "Claude Code is installed", "Its command line
+   works with this version" and "Claude Code is signed in". (A cross next to the last one: sign in again as in
+   section 2, then reopen KRONOS.)
+4. Optional: click **Test Claude**. It makes one short call. *Expected:* "Claude answered, so it is installed and
    signed in."
-5. Tick **I turned off "Improve the model for everyone"** and **I'll use practice requests with invented data
+5. Tick **I turned off "Help improve Claude"** and **I'll use practice requests with invented data
    only, for now**, then click **Done**.
 
 *Expected:* the main window, "What should Excel do?", with 1 Ask highlighted.
@@ -80,10 +91,10 @@ Send IT this message. Both are needed; nothing else is installed, and nothing ab
 ## 6. Your first practice request
 
 1. In KRONOS, type: *In the Orders sheet, delete every row whose Status says Cancelled, then sort what's left by
-   Order Date, newest first.* and click **Ask Codex**.
+   Order Date, newest first.* and click **Ask Claude**.
 2. Watch the working panel. It says what it is doing and each try. **Cancel** stops it at any time.
    *Expected:* after a minute or so, the **Review** step.
-3. If Codex asks a question, the **Questions** step appears: type your answer and click **Send answer**.
+3. If Claude asks a question, the **Questions** step appears: type your answer and click **Send answer**.
 4. On **Review**, read **PROVEN** (green) and then what the macro does, **assumes**, **changes** and **never does**.
    Tick **I checked these assumptions**, then click **Next: Save the macro**.
    If it says **NOT PROVEN** (amber), click **Try again** or **Change my request**.
@@ -147,23 +158,25 @@ the same folders as above. Its own setup and guide come with the day-one kit (`d
 | You see | What it means | Do this |
 | --- | --- | --- |
 | Windows won't run KRONOS.exe | IT has blocked it, or it is not allowed to run from that folder | Tell IT; ask where it may run |
-| "Codex isn't installed on this PC" | KRONOS can't find the `codex` command | Step 2; then close and reopen KRONOS |
-| "Codex isn't signed in" | You need to sign in again | In the black window, `codex login` |
-| "Codex can't reach OpenAI over the internet" | The PC is offline, or a firewall or proxy blocks Codex (KRONOS stops it after about 15 seconds instead of waiting) | Check the internet works; on the work PC, tell IT Codex must reach OpenAI over HTTPS |
-| "Codex took longer than 5 minutes" | The request was big, or the connection is slow | Try again, or make the request smaller; **Settings** can allow more time |
-| "Windows would not start Codex" | A security rule blocks it | Tell IT |
+| "Claude Code isn't installed on this PC" | KRONOS can't find the `claude` command | Step 2; then close and reopen KRONOS |
+| "Claude Code isn't signed in" | You need to sign in again | In the black window, `claude auth login` |
+| "Claude Code can't reach Anthropic over the internet" | The PC is offline, or a firewall or proxy blocks Claude Code (KRONOS stops it after a few seconds instead of waiting) | Check the internet works; on the work PC, tell IT Claude Code must reach Anthropic over HTTPS |
+| "Your Claude usage limit is used up for now" | Your Claude plan's limit for now is used up | Wait until it resets (the Details say when), then **Try again** |
+| "Claude took longer than 5 minutes" | The request was big, or the connection is slow | Try again, or make the request smaller; **Settings** can allow more time |
+| "Windows would not start Claude Code" | A security rule blocks it | Tell IT |
 | "This builds practice sheets, so it runs only in a new, empty workbook" | The practice run found something in this workbook and stopped, changing nothing | **File > New > Blank workbook**, import both files there, run it again |
 | "Excel did something different from KRONOS's tests" | The macro behaved differently in your Excel | Don't use it on real data; send the run's report from **History** to Claude Code |
-| NOT PROVEN after 3 tries | Codex couldn't write a recipe that passed every test | **Change my request** (name the sheets and headers); nothing is ever offered as a macro unless it is proven |
+| NOT PROVEN after 3 tries | Claude couldn't write a recipe that passed every test | **Change my request** (name the sheets and headers); nothing is ever offered as a macro unless it is proven |
 | Anything else | | Look in `Documents\KGC KRONOS\crash.log`, and tell Claude Code what the window said |
 
 ## For the pilot (Phase 4)
 
 Do three practice requests of your own, with invented data, each with its practice run in Excel (step 7). After
 each, open **History**, select the run, and copy its report to Claude Code, with a word about anything confusing. Claude Code reads them and fixes what the
-real Codex and your real PC show.
+real Claude Code and your real PC show.
 
 ## Updating and removing
 
 - **Update:** download the newer KRONOS.exe from the Releases page and replace the old one. Your records stay.
-- **Remove:** delete KRONOS.exe, and `Documents\KGC KRONOS` if you want the records gone too.
+- **Remove:** delete KRONOS.exe, and `Documents\KGC KRONOS` if you want the records gone too. To remove Claude Code
+  as well: `npm.cmd uninstall -g @anthropic-ai/claude-code` in PowerShell.

@@ -2,12 +2,12 @@
 
 VBA Forge is a VBA-only code generator for Excel automation in pressure-vessel fabrication
 registers (BOM, weld log, NDE, NCR, calibration and similar). An AI writes each task as a spec in
-VCL (VBA Command Language): Claude today, and ChatGPT Codex through the KGC KRONOS desktop app
-(`docs/kronos-app.md`, D68). VBA Forge turns the spec into VBA and proves the macro works with
+VCL (VBA Command Language): Claude, in the claude.ai Orchestrator and, through Claude Code, in the KGC KRONOS
+desktop app (`docs/kronos-app.md`, D68, D147). VBA Forge turns the spec into VBA and proves the macro works with
 tests. Only the request-to-VCL step may go online; the toolchain and the VBA stay offline (D69). Each verified spec, with its task in plain English and its proven VBA,
 becomes training data for our own model, trained on in-house data only: either from zero or, since D102, a small
 open-weight model tuned on it, whichever scores better on the benchmark
-(`DECISIONS.md` D25; a spec Codex writes counts once the toolchain proves it, D70). From March 2027 that model writes VCL from plain English (D31,
+(`DECISIONS.md` D25; a spec KRONOS's AI writes counts once the toolchain proves it, D70). From March 2027 that model writes VCL from plain English (D31,
 `docs/ai-plan.md`) and the VBA for it, which is used only when a VBA simulator proves it against the recipe's own TESTs;
 otherwise the compiler's VBA is used (D90, `docs/ai-vba-plan.md`). It is trained and kept on the new PC's 300 GB
 (D91, `docs/kronos-storage-plan.md`).
@@ -63,7 +63,7 @@ GitHub Actions runs all of this on every push and pull request.
 ## KGC KRONOS from the command line
 
 `python compiler/vclc.py ask "<request>"` runs one request the way the KRONOS app will
-(`docs/kronos-app.md`, D72). It asks the AI for the spec (Codex by default; `--ai fake --replies
+(`docs/kronos-app.md`, D72). It asks the AI for the spec (Claude Code by default, D147; `--ai fake --replies
 FILE` gives scripted replies), proves the spec with the toolchain above, and sends problems back
 for up to 2 more tries. It then saves the module, with a starter macro for the real sheet names
 given as `--arg ws="Orders"`. Answers to the AI's questions go in `--answer "..."`. Each run is kept
@@ -441,3 +441,9 @@ Dataset count: 150 proven pairs of the planned 150: 135 in `data/verified/` and 
   quotes in a TEST call, `REPEAT ... from=[]`) and fair scoring of Word recipes (D139). Boss pastes the prompt again.
   The benchmark on the 5 document items (D141): 0 of 5 right on the first try, 3 of 5 after KRONOS's 3 tries, 2 of 5
   right and strong.
+- **2026-12-06:** KRONOS always uses Claude Code (D147, Boss; the company and IT approved Claude). The Codex adapter
+  is gone, with no fallback: `ClaudeAI` runs `claude -p` with the prompt on stdin, no tools, no saved session and none
+  of the PC's own Claude settings, reads the stream-json reply, asks `claude auth status` first, stops at once when
+  Claude Code can't reach Anthropic, and stops the whole claude.cmd process tree on Windows. Checked against the real
+  Claude Code 2.1.337 on Boss's PC; the Windows CI job is now `claude-check`. Settings saved with Codex move over by
+  themselves. `AGENTS.md` is retired: Codex's helper role has ended.

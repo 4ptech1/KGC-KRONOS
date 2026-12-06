@@ -5,18 +5,22 @@ Status: **design, 30 Oct 2026**, from Boss's answers of that day (DECISIONS.md D
 wizard designed with Boss on 31 Oct 2026, is next and comes before everything else (D74). Each
 phase below is one PR, verified by unit tests and CI.
 
+**Since D147 (Boss, 6 Dec 2026) KRONOS always uses Claude Code** (the Claude Code CLI, `claude -p`), approved by
+the company and IT; the Codex adapter is removed, with no fallback. Where this design still names Codex, it is the
+history of a phase built before D147 (D72 to D80).
+
 ## What it does
 
-A person types an Excel automation request in a window. KRONOS asks the AI on the PC (ChatGPT
-Codex) for the VCL spec, proves the spec with the toolchain, and hands back the VBA module.
+A person types an Excel automation request in a window. KRONOS asks the AI on the PC (Claude
+Code, D147) for the VCL spec, proves the spec with the toolchain, and hands back the VBA module.
 
 ```text
 the person types a request in the KRONOS window
-  -> KRONOS sends the Orchestrator prompt + the request to Codex (codex exec, read-only, on stdin)
-  -> Codex replies with one vcl block, or a # QUESTION: line
+  -> KRONOS sends the Orchestrator prompt + the request to Claude Code (claude -p, no tools, on stdin)
+  -> Claude replies with one vcl block, or a # QUESTION: line
        question -> KRONOS shows it; the person's answer continues the conversation
   -> KRONOS checks, tests and builds the spec (validator, TESTs in the interpreter, compiler, lint)
-       problems -> sent back to Codex with their codes, up to 2 more tries
+       problems -> sent back to Claude with their codes, up to 2 more tries
   -> KRONOS shows what the spec does, assumes and changes, and its TESTs, in plain words
   -> the person ticks the assumptions, gives the real sheet names and saves the .bas module,
      then imports it into Excel (exact steps on screen)
@@ -31,13 +35,13 @@ Excel, when they choose.
 
 | | Decision |
 | --- | --- |
-| Where | Boss's Windows work PC, with IT's approval to install KRONOS.exe and the Codex CLI (D69) |
-| AI link | The Codex CLI (`codex exec`), signed in with the person's ChatGPT account. The ChatGPT desktop app, which includes Codex since July 2026, can't be driven by another program (D68) |
-| Data | Real work requests may be typed (the company allows it); no file is ever sent. Personal ChatGPT Plus/Pro accounts, so "Improve the model for everyone" is turned off in Data Controls. Practice requests only at first (D69) |
+| Where | Boss's Windows work PC, with IT's approval to install KRONOS.exe and the Claude Code CLI (D69, D147) |
+| AI link | The Claude Code CLI (`claude -p`), signed in with the person's Claude account (D147; until then the Codex CLI, D68) |
+| Data | Real work requests may be typed (the company and IT approved Claude, D147); no file is ever sent. Personal Claude Pro/Max accounts, so "Help improve Claude" is turned off in Claude's privacy settings. Practice requests only at first (D69) |
 | Repo | Public on GitHub, so it stays synthetic. KRONOS's runs live in its own data folder, never in the repo (D69) |
-| Training data | A spec Codex wrote that passes every corpus gate may join the corpus, marked `codex via KRONOS`. While the repo is public: practice requests only, through a reviewed PR (D70) |
+| Training data | A spec Claude Code wrote that passes every corpus gate may join the corpus, marked `claude via KRONOS` (older pairs say `codex via KRONOS`). While the repo is public: practice requests only, through a reviewed PR (D70) |
 | Later | KRONOS moves off GitHub onto company storage, where real data may live (D69, D70). From March 2027 that is the new PC's 300 GB, reserved for KRONOS, with its data folder in `KRONOS\work` (D91, D92, `docs/kronos-storage-plan.md`) |
-| Users | Boss first; then a team, each person with their own Codex CLI and login, sharing a folder on the company drive (D71; which drive is for the team plan after the pilot, D92) |
+| Users | Boss first; then a team, each person with their own Claude Code CLI and login, sharing a folder on the company drive (D71; which drive is for the team plan after the pilot, D92) |
 | Window | Tkinter (Python's built-in), shipped as one KRONOS.exe that GitHub Actions builds (D68) |
 
 ## The parts
@@ -45,25 +49,24 @@ Excel, when they choose.
 ### 1. The engine (no window): `compiler/kronos_engine.py`, `compiler/kronos_ai.py`
 - **AI adapters**, one small class each with `ask(conversation) -> reply text`:
   - `fake`, for the tests: replies from a script;
-  - `codex`: runs the Codex CLI;
-  - later, `own` (our model, March 2027, D31) and others, such as the Claude Code CLI.
+  - `claude`: runs the Claude Code CLI (D147; it replaced `codex`, the Codex CLI);
+  - later, `own` (our model, March 2027, D31).
   Settings choose the adapter.
-- **The Codex call:**
-  - KRONOS keeps an empty working folder in its data folder. Its only file is a short
-    `AGENTS.md`: run no commands, write no files.
-  - It runs `codex exec` there, with the read-only sandbox. The Orchestrator prompt and the
-    conversation go on stdin, as one message (D72): the prompt is about 48 KB, too long for a
-    Windows command line and, as far as we know, longer than the 32 KiB of `AGENTS.md` that
-    Codex reads. The final message comes back through `--output-last-message`.
-  - The default command line: `codex exec --ephemeral --sandbox read-only --skip-git-repo-check
-    --output-last-message {out} -` (the working folder is not a git repo; `-` reads stdin;
-    `--ephemeral` keeps no session copy, D80). Before the first call KRONOS asks
-    `codex login status` whether someone is signed in (D80).
+- **The Claude Code call (D147):**
+  - KRONOS keeps an empty working folder in its data folder (`claude`), and runs Claude Code there.
+  - The Orchestrator prompt and the conversation go on stdin, as one message (D72): the prompt is about 48 KB,
+    too long for a Windows command line.
+  - The default command line: `claude -p --output-format stream-json --verbose --tools "" --no-session-persistence
+    --safe-mode --strict-mcp-config --disable-slash-commands --permission-prompts none`: one answer and exit, no
+    tools (it can't run commands, read files or search the web), no session kept, none of the PC's own Claude
+    settings, plugins or MCP servers, and nobody to ask for permissions.
+  - The reply comes back on stdout as stream-json: the final `result` line holds the answer, or `is_error`.
+  - Before the first call KRONOS asks `claude auth status` (JSON, at once, offline) whether someone is signed in.
   - It has a time limit, and the Windows process opens no console window.
   - Each call is stateless: KRONOS resends the conversation so far (the request, the earlier
-    replies, the answers or problems), so nothing depends on Codex's session store.
-  - The exact flags are checked against `codex exec --help` when KRONOS first runs. A settings
-    field can override the command line if Codex changes them.
+    replies, the answers or problems), so nothing depends on a saved session.
+  - The exact flags are checked against `claude --help` when KRONOS first runs. A settings
+    field can override the command line if Claude Code changes them.
 - **Reading a reply** (nothing in the repo does this yet):
   - take the one ```` ```vcl ```` block;
   - otherwise, take the whole reply if it starts with `VCL` or `# QUESTION:`.
@@ -110,7 +113,7 @@ Excel, when they choose.
     runs the corpus gates (`vcl_corpus.make_candidate`, the same as `corpus-add` except the
     register and family) on a proven run, then writes `<data folder>\corpus_candidates\<run>\`
     with `task.txt` (the request, then "Details:" lines for the answers and changes), `spec.vcl` and
-    `meta.json` (`"source": "codex via KRONOS"`). A recipe whose tests catch under 90% of the
+    `meta.json` (`"source": "claude via KRONOS"`). A recipe whose tests catch under 90% of the
     mutants that can be caught is refused, with the survivors listed.
   - While the repo is public, a candidate reaches `data/verified/` only from a practice
     request, through `corpus-add` in a reviewed PR (with `--registers`, `--family` and `--source`).
@@ -143,28 +146,28 @@ screenshots of the window in every window PR.
 +----------------------------------------------------------------------+
 ```
 The step bar ticks the done steps and highlights the current one. Questions is greyed out ("no
-questions") when Codex asked none.
+questions") when Claude asked none.
 
 **Step 1, Ask**
 - "What should Excel do?": a large box, with an example as its placeholder ("In the Calibration
   sheet, list every instrument due in the next 15 days on a sheet called Due List").
 - Three tips: name the sheets and the column headers; say what must change and what must stay;
   practice requests with invented data only, for now.
-- [Ask Codex] (or Ctrl+Enter) works once the first-run checklist is done and the box holds at
+- [Ask Claude] (or Ctrl+Enter) works once the first-run checklist is done and the box holds at
   least 20 characters.
 
-**The working panel** (whenever Codex or the checks run)
+**The working panel** (whenever Claude or the checks run)
 ```text
-  Codex is writing the recipe (try 1 of 3)
+  Claude is writing the recipe (try 1 of 3)
   [==========            ]   0:42
-  v Asking Codex   v Checking   ... Testing   . Building
-  Codex calls used: 1                                        [ Cancel ]
+  v Asking Claude  v Checking   ... Testing   . Building
+  Claude calls used: 1                                       [ Cancel ]
 ```
 Each try is a line in plain words ("Try 1: 2 of 3 tests passed, so KRONOS sent the problems back
-to Codex"). Cancel stops Codex and returns to the step it came from, with [Try again].
+to Claude"). Cancel stops Claude Code and returns to the step it came from, with [Try again].
 
-**Step 2, Questions** (only when Codex asks)
-- "Codex has a question before it can write the macro", and the question in a box.
+**Step 2, Questions** (only when Claude asks)
+- "Claude has a question before it can write the macro", and the question in a box.
 - A "Your answer" box and [Send answer]. [Show the conversation] opens the history so far.
 - Back returns to Ask. Changing the request there starts a new request; a confirm box says the
   old one stays in History.
@@ -172,9 +175,9 @@ to Codex"). Cancel stops Codex and returns to the step it came from, with [Try a
 **Step 3, Review**
 - A banner:
   - PROVEN (green): "Passed every check and 3 of 3 practice tests".
-  - NOT PROVEN (amber): "Codex couldn't get it right in 3 tries", with [Try again], [Change my
+  - NOT PROVEN (amber): "Claude couldn't get it right in 3 tries", with [Try again], [Change my
     request] and, when the recipe setting is on, [Edit the recipe].
-  - When Codex gives no reply, or Cancel is pressed, the wizard goes back to the step it came
+  - When Claude gives no reply, or Cancel is pressed, the wizard goes back to the step it came
     from, with the reason in plain words and [Try again] (D75).
 - **What it does:** the GOAL lines.
 - **What it assumes:** the ASSUME lines, under "Check these match your workbook", with one
@@ -208,55 +211,57 @@ to Codex"). Cancel stops Codex and returns to the step it came from, with [Try a
 - [Start a new request] goes back to step 1.
 
 **Dialogs**
-- **First-run checklist** (on first start; Ask Codex stays off until it is done; built in 2b and 2c,
+- **First-run checklist** (on first start; Ask Claude stays off until it is done; built in 2b and 2c,
   D76, D77):
-  1. the Codex CLI is found (`CodexAI.program`);
-  2. its flags match `codex exec --help` (`CodexAI.check`, 30-second limit);
-  3. [Test Codex], optional: one tiny prompt (`CodexAI.ping`), using one call, showing "answered, so
+  1. Claude Code is found (`ClaudeAI.program`);
+  2. its flags match `claude --help` (`ClaudeAI.check`, 30-second limit), and `claude auth status` says
+     someone is signed in (`ClaudeAI.signed_in`);
+  3. [Test Claude], optional: one tiny prompt (`ClaudeAI.ping`), using one call, showing "answered, so
      it is installed and signed in" or the problem in plain words;
-  4. a required tick: "I turned off Improve the model for everyone (ChatGPT > Settings > Data
-     Controls)";
+  4. a required tick: 'I turned off "Help improve Claude" (claude.ai > Settings > Privacy)'; settings saved
+     while KRONOS used Codex ask it again (D147);
   5. the data folder, shown;
   6. a required tick: "Practice requests with invented data only, for now".
 
-  Steps 1 and 2 run on the worker thread, so the dialog says "Looking for Codex..." and the window
+  Steps 1 and 2 run on the worker thread, so the dialog says "Looking for Claude..." and the window
   never freezes.
 - **Settings** (kept in the data folder as `settings.json`; saved all or none, live):
   - the data folder, shown (to move it, start KRONOS with `--data DIR`; D77);
   - where Save suggests putting macros (empty: `macros` in the data folder);
-  - how long to wait for Codex (10 to 3600 seconds, default 300);
-  - the Codex command line (advanced), one part per line, with Reset to default; it must keep
-    `{out}`;
+  - how long to wait for Claude (10 to 3600 seconds, default 300);
+  - the Claude Code command line (advanced), one part per line, with Reset to default;
   - **Show the recipe (advanced)**, off by default;
   - Measure test strength, off by default;
-  - [Test Codex] and [Run the checklist again].
+  - [Test Claude] and [Run the checklist again].
 - **Recipe window** (only when Show the recipe is on; Review offers [Show the recipe], and [Edit the
   recipe] when not proven): the VCL, editable, with line numbers; the problems (click one to jump
-  to its line, tinted); [Re-check], [Tidy layout] (`vclc fmt`) and [Ask Codex to fix].
+  to its line, tinted); [Re-check], [Tidy layout] (`vclc fmt`) and [Ask Claude to fix].
 - **History:** past runs (when, request, status in words). Selecting one shows its report. [Open
   the folder] (Windows). [Use this macro again] proves its shown recipe in a new run, with no AI
   call, and goes to Review.
 - **Help/About:** what KRONOS does, the four steps, staying safe, where things are kept, the
   setup guide, the AI in use and the data folder.
 
-**Working with Codex**
-- The `CodexAI` adapter as built in Phase 1: the prompt and the whole conversation on stdin, the
-  read-only sandbox, `--output-last-message`, no console window, stateless calls.
-- Codex runs through `subprocess.Popen` with a time limit, so Cancel can stop it. The time limit
+**Working with Claude Code (D147)**
+- The `ClaudeAI` adapter: the prompt and the whole conversation on stdin, no tools, the stream-json reply, no
+  console window, stateless calls.
+- Claude Code runs through `subprocess.Popen` with a time limit, so Cancel can stop it. The time limit
   is a setting.
-- **Turns and tries:** a request, an answer, a change, or "Ask Codex to fix" is one turn, and each
+- **Turns and tries:** a request, an answer, a change, or "Ask Claude to fix" is one turn, and each
   turn gets 3 tries (the first spec and 2 repairs). A question is not a try; a 4th question ends
   the run.
-- **Codex errors in plain words** (`plain_error`, D77), each with [Try again] and the adapter's own
+- **Claude Code's errors in plain words** (`plain_error`, D77, D147), each with [Try again] and the adapter's own
   text under it as "Details":
   - not found: install it, and see the guide;
-  - an exit where Codex itself mentions login or sign-in: run `codex login` in a Command Prompt
-    (the adapter's own signed-in hint on every exit-code message does not count);
-  - any other exit: try again, or use Test Codex in Settings;
+  - not signed in (`claude auth status`, or Claude Code's own "Not logged in" reply): run `claude auth login` in a
+    Command Prompt (the adapter's own signed-in hint on every exit-code message does not count);
+  - can't reach Anthropic: check the PC is online; on the work PC IT may need to let it through;
+  - a used-up usage limit: wait until it resets;
+  - any other error: try again, or use Test Claude in Settings;
   - too slow: try again, make the request smaller, or allow more time in Settings;
-  - would not start: ask IT; no answer: try again; a command line without `{out}`: Reset to default;
+  - would not start: ask IT; no answer: try again;
   - Cancel: "Cancelled".
-- The working panel counts the Codex calls (1 to 3 per turn), for ChatGPT's usage limits.
+- The working panel counts the Claude calls (1 to 3 per turn), for Claude's usage limits.
 
 **How it is built**
 - `app/kronos_app.py` holds only Tkinter: ttk, the "vista" theme on Windows and "clam"
@@ -298,19 +303,20 @@ to Codex"). Cancel stops Codex and returns to the step it came from, with [Try a
   - The exe is unsigned, so IT may need to allow it. Signing, and a folder build instead of one
     file, are the fallbacks if IT or antivirus objects.
   - A failure at start is written to `crash.log` in the data folder and shown in a box.
-- **The guide**, `docs/kronos-app-guide.md`, with exact clicks: install the Codex CLI,
-  `codex login`, Data Controls, download KRONOS.exe, the first run, a practice request,
+- **The guide**, `docs/kronos-app-guide.md`, with exact clicks: install the Claude Code CLI,
+  `claude auth login`, Claude's privacy setting, download KRONOS.exe, the first run, a practice request,
   importing the .bas, running the starter macro.
-- **Checked against the real Codex CLI** (D80, version 0.166.0, signed out, before the pilot):
-  - The flags and `-` for stdin are right; `--ephemeral` keeps Codex from storing its own copy.
-  - Signed out, `codex exec` would try OpenAI anyway, so KRONOS asks `codex login status` (at
-    once, offline) before its first call; the first-run checklist shows "Codex is signed in".
-  - When Codex can't reach OpenAI it waits for ever ("waiting for network"): KRONOS reads its
-    messages as they come and stops it at that line, in plain words.
-  - On Windows codex.cmd starts node, which starts codex.exe, so Cancel and the time limit stop
-    the whole tree (`taskkill /T`).
-  - The `codex-check` job runs the adapter on Windows against a stand-in process tree and the
-    real Codex (npm, signed out); a release needs it green.
+- **Checked against the real Claude Code CLI** (D147, version 2.1.337, on Boss's PC, signed in and signed out):
+  - Every flag is in `claude --help`; a signed-in ping answered "OK" in about 4 seconds.
+  - `claude auth status` answers at once in JSON (`loggedIn`), so KRONOS asks it before its first call; the
+    first-run checklist shows "Claude Code is signed in". Signed out, a call also ends at once with "Not logged in".
+  - With no connection Claude Code retries for minutes; about 1.6 seconds in it prints a stream-json `api_retry`
+    line with no HTTP status, and KRONOS stops it there, in plain words.
+  - On Windows claude.cmd starts claude.exe, so Cancel and the time limit stop the whole tree (`taskkill /T`,
+    always by the process number, never by name: the Claude desktop app runs its own claude.exe).
+  - The `claude-check` job runs the adapter on Windows against a stand-in process tree and the
+    real Claude Code (npm, signed out); a release needs it green.
+- Before D147 the same checks were made on the Codex CLI 0.166.0 (D80).
 - **The practice run** (D81): `compiler/vcl_pilot.py` (the Excel pilot of D35) is reused for any
   proven TASK, with its own macro name and words. It starts only in a workbook that holds nothing
   else, because it empties the sheets it builds; it never opens, adds or saves a workbook. KRONOS
@@ -319,7 +325,7 @@ to Codex"). Cancel stops Codex and returns to the step it came from, with [Try a
   Excel yet: this is how the pilot will find out, with a comparison.
 
 ### 4. The team version (later, D71)
-- Each person: KRONOS.exe, their own Codex CLI and ChatGPT login.
+- Each person: KRONOS.exe, their own Claude Code CLI and Claude login.
 - **Shared folder on the company drive:**
   - the team's history;
   - approved specs;
@@ -347,7 +353,8 @@ to Codex"). Cancel stops Codex and returns to the step it came from, with [Try a
 | 3 | KRONOS.exe, `--self-test`, the release and the guide | done (D79): the Windows job builds the exe and its self-test passes; the release and the guide are published |
 | 3b | KRONOS against the real Codex CLI, signed out: sign-in check, offline stop, Windows process tree, `--ephemeral` | done (D80): real-process tests on Linux and Windows, and the Windows job against the real Codex |
 | 3c | The practice run: practice data and a check of Excel's answers, in a new empty workbook | done (D81): the practice module is lint-clean for every proven single macro we have (all but 2 of 59), the guard and the check are tested, and the self-test covers it |
-| 4 | Boss's pilot on his PC, after IT approves the installs | three practice requests through Codex, each proven; problems logged |
+| 3d | KRONOS always uses Claude Code: the Claude Code adapter replaces Codex's, with the same safety (D147) | done (D147): unit and stand-in process tests, the real Claude Code on Boss's PC, and the Windows job against it |
+| 4 | Boss's pilot on his PC, after IT approves the installs | three practice requests through Claude Code, each proven; problems logged |
 | 5 | The team version on the company drive | two copies share one folder in a test |
 
 **Order (D74):** the window comes first, and nothing else starts until it is done. Then Phase 3, so
@@ -357,15 +364,12 @@ The team version follows the pilot.
 
 ## Risks
 
-- **Codex CLI flags change.** KRONOS checks the version and the help text, and the command
-  line is a setting. CI checks the pinned version on Windows (D80); a new Codex version is
-  checked by changing the pin.
-- **Codex writes weaker specs than Claude.** The toolchain proves every spec, the repair loop
-  helps, and the prompt is the same. The pilot measures it.
+- **Claude Code's flags change.** KRONOS checks the help text, and the command line is a setting. CI checks the
+  pinned version on Windows (D147); a new Claude Code version is checked by changing the pin.
 - **IT blocks an unsigned exe.** IT allows it, or KRONOS runs from a folder with Python as the
   fallback.
-- **Plus/Pro usage limits.** A request costs one to three Codex calls.
-- **Data.** Personal accounts, so Data Controls are off. The repo is public, so practice data
+- **Pro/Max usage limits.** A request costs one to three Claude calls.
+- **Data.** Personal accounts, so "Help improve Claude" is off. The repo is public, so practice data
   only, and runs stay on the PC.
 
 ## Notes for Phase 1 (found while designing, 30 Oct 2026)
@@ -398,9 +402,9 @@ Phase 1 used these notes; D72 records what it decided where they left a choice.
 - cmd.exe doesn't expand `specs/*.vcl`.
 - Messages can echo non-ASCII characters, so print them with care.
 - The prompt is about 48 KB, too long for a command line: send it on stdin or in `AGENTS.md`.
-- Run Codex with `CREATE_NO_WINDOW`, from a worker thread so the window keeps responding.
+- Run the AI's CLI with `CREATE_NO_WINDOW`, from a worker thread so the window keeps responding.
 
-**The Codex CLI** (web search, 30 Oct 2026; the cloud can't reach developers.openai.com, so check
+**The Codex CLI** (history: KRONOS used it until D147; web search, 30 Oct 2026; the cloud can't reach developers.openai.com, so check
 `codex exec --help` on Boss's PC, and make the command line a setting)
 - `codex exec` prints only the final message to stdout; progress goes to stderr.
 - Flags: `-o`/`--output-last-message <file>`, `--json` (JSON lines), `--sandbox read-only` (reported

@@ -1,5 +1,5 @@
 """Item 5 Phase 1 (D68 to D72): the KGC KRONOS engine, its AI adapters, the starter macro and `vclc ask`,
-all with a fake AI (nothing here needs Codex, a network or Excel)."""
+all with a fake AI (nothing here needs Claude Code, a network or Excel)."""
 import contextlib
 import datetime
 import io
@@ -15,7 +15,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "compiler"))
 import kronos_engine as K  # noqa: E402
-from kronos_ai import CODEX_COMMAND, CREATE_NO_WINDOW, AiError, CodexAI, FakeAI, render  # noqa: E402
+from kronos_ai import CLAUDE_COMMAND, CREATE_NO_WINDOW, AiError, ClaudeAI, FakeAI, render  # noqa: E402
+from kronos_ai import no_connection, read_stream  # noqa: E402
 import re  # noqa: E402
 from vba_lint import lint, public_helpers  # noqa: E402
 from vcl_codegen import FORGELIB as FORGELIB_PATH  # noqa: E402
@@ -165,9 +166,9 @@ class Runs(unittest.TestCase):
         self.assertEqual((run.best().number, run.best().source), (4, "person"))
 
     def test_the_ai_gives_no_reply_and_a_retry(self):
-        run, ai = self.run_with(AiError("Codex gave no reply within 300 seconds"), block(GOOD))
+        run, ai = self.run_with(AiError("Claude Code gave no reply within 300 seconds"), block(GOOD))
         self.assertEqual(run.start(), "ai_error")
-        self.assertEqual(run.note, "the AI gave no reply: Codex gave no reply within 300 seconds")
+        self.assertEqual(run.note, "the AI gave no reply: Claude Code gave no reply within 300 seconds")
         self.assertEqual(run.retry(), "proven")
         self.assertEqual(ai.seen[1], [{"role": "user", "text": REQUEST}])
 
@@ -308,7 +309,7 @@ class Candidate(unittest.TestCase):   # Suggest for the corpus (D78)
         try:
             found = vcl_corpus.add_item("c900", (folder / "task.txt").read_text(encoding="utf-8"),
                                         (folder / "spec.vcl").read_text(encoding="utf-8"), ["ncr"], "clean",
-                                        source="codex via KRONOS")
+                                        source="claude via KRONOS")
             self.assertEqual(found, [])
             self.assertTrue((vcl_corpus.DATA / "verified" / "c900" / "spec.vcl").exists())
         finally:
@@ -594,18 +595,36 @@ class Starter(unittest.TestCase):   # the compiler's starter macro (D68, D72)
             starter_sub(BUILD, {})
 
 
-class FakeProc:
-    """One running Codex, as Recorder starts it: stdin keeps what KRONOS sent, stdout and stderr are what Codex
-    prints. The first poll() is Codex running (`during` is called then); the next one finishes it, writing the
-    reply where Codex would, unless it hangs until it is stopped."""
+def stream(reply, is_error=False):
+    """What `claude -p --output-format stream-json --verbose` prints for one reply (Claude Code 2.1.337, D147)."""
+    lines = [{"type": "system", "subtype": "init", "session_id": "s1", "tools": [], "model": "claude"}]
+    if reply is not None:
+        if not is_error:
+            lines.append({"type": "assistant", "message": {"role": "assistant",
+                                                           "content": [{"type": "text", "text": reply}]}})
+        lines.append({"type": "result", "subtype": "success", "is_error": is_error, "result": reply,
+                      "num_turns": 1, "session_id": "s1"})
+    return "".join(json.dumps(line) + "\n" for line in lines).encode("utf-8")
 
-    def __init__(self, recorder, args, returncode, stdout, stderr, reply, hang, during, instant=False):
+
+RETRY_OFFLINE = (b'{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":600,'
+                 b'"error_status":null,"error":"unknown","session_id":"s1"}\n')   # no connection at all (2.1.337)
+RETRY_BUSY = (b'{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":600,'
+              b'"error_status":529,"error":"overloaded","session_id":"s1"}\n')   # the servers answered: busy
+
+
+class FakeProc:
+    """One running Claude Code, as Recorder starts it: stdin keeps what KRONOS sent, stdout and stderr are what
+    Claude Code prints. The first poll() is Claude Code running (`during` is called then); the next one finishes
+    it, unless it hangs until it is stopped."""
+
+    def __init__(self, recorder, args, returncode, stdout, stderr, hang, during, instant=False):
         self.recorder, self.args, self.pid = recorder, args, 4242
-        self.code, self.reply, self.hang, self.during = returncode, reply, hang, during
+        self.code, self.hang, self.during = returncode, hang, during
         self.stdin = self
         self.stdout, self.stderr = io.BytesIO(stdout), io.BytesIO(stderr)
         self.polls, self.returncode = 0, None
-        if instant:   # `codex login status` answers at once
+        if instant:   # `claude auth status` answers at once
             self.returncode = returncode
 
     def write(self, data):   # stdin
@@ -624,8 +643,6 @@ class FakeProc:
             return None
         if self.hang:
             return None
-        if "--output-last-message" in self.args and self.reply is not None:
-            Path(self.args[self.args.index("--output-last-message") + 1]).write_text(self.reply, encoding="utf-8")
         self.returncode = self.code
         return self.code
 
@@ -638,28 +655,31 @@ class FakeProc:
 
 
 class Recorder:
-    """Stands in for subprocess.Popen: keeps each call (`calls`; the `codex login status` calls apart in `status`),
-    what went to stdin, and how often Codex was stopped. `raises` is an OSError Popen itself raises; `hang` is a
-    Codex that never finishes; `status` is what `codex login status` answers (signed in by default)."""
+    """Stands in for subprocess.Popen: keeps each call (`calls`; the `claude auth status` calls apart in `status`),
+    what went to stdin, and how often Claude Code was stopped. Its stdout is `stdout` and then the stream-json of
+    `reply` (`is_error` makes it an error reply). `raises` is an OSError Popen itself raises; `hang` is a Claude Code
+    that never finishes; `status` is what `claude auth status` answers (signed in by default)."""
 
-    SIGNED_IN = (0, b"Logged in using ChatGPT\n")
-    SIGNED_OUT = (1, b"Not logged in\n")   # codex-cli 0.166.0, on stderr
+    SIGNED_IN = (0, b'{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "apiProvider": "firstParty",\n'
+                    b'  "subscriptionType": "pro"\n}\n', b"")
+    SIGNED_OUT = (1, b'{\n  "loggedIn": false,\n  "authMethod": "none",\n  "apiProvider": "firstParty"\n}\n', b"")
 
     def __init__(self, reply="```vcl\n# QUESTION: Which sheet?\n```", returncode=0, stderr=b"", stdout=b"",
-                 raises=None, during=None, hang=False, status=SIGNED_IN):
+                 raises=None, during=None, hang=False, status=SIGNED_IN, is_error=False):
         self.reply, self.returncode, self.stderr, self.stdout, self.raises = reply, returncode, stderr, stdout, raises
-        self.during, self.hang, self.status_reply = during, hang, status
+        self.during, self.hang, self.status_reply, self.is_error = during, hang, status, is_error
         self.calls, self.status, self.input, self.killed = [], [], None, 0
 
     def __call__(self, args, **kwargs):
         if isinstance(self.raises, OSError):
             raise self.raises
-        if args[1:3] == ["login", "status"]:
+        if args[1:3] == ["auth", "status"]:
             self.status.append((args, kwargs))
-            code, said = self.status_reply
-            return FakeProc(self, args, code, b"", said, None, False, None, instant=True)
+            code, out, err = self.status_reply
+            return FakeProc(self, args, code, out, err, False, None, instant=True)
         self.calls.append((args, kwargs))
-        return FakeProc(self, args, self.returncode, self.stdout, self.stderr, self.reply, self.hang, self.during)
+        out = self.stdout + (stream(self.reply, self.is_error) if "-p" in args else b"")
+        return FakeProc(self, args, self.returncode, out, self.stderr, self.hang, self.during)
 
 
 class Clock:
@@ -673,177 +693,215 @@ class Clock:
         return self.now
 
 
-class Codex(unittest.TestCase):
+class Claude(unittest.TestCase):   # the Claude Code adapter (D147, after D72, D77 and D80 for Codex)
     CONVERSATION = [{"role": "user", "text": REQUEST}]
+    PROGRAM = "/opt/claude/bin/claude"
 
-    def codex(self, runner, windows=False, which=lambda name: "/opt/codex/bin/codex", **kwargs):
-        self.work = Path(tempfile.mkdtemp()) / "codex"
-        return CodexAI(self.work, "THE PROMPT", popen=runner, which=which, windows=windows, **kwargs)
+    def claude(self, runner, windows=False, which=lambda name: Claude.PROGRAM, **kwargs):
+        self.work = Path(tempfile.mkdtemp()) / "claude"
+        return ClaudeAI(self.work, "THE PROMPT", popen=runner, which=which, windows=windows, **kwargs)
 
     def test_a_call(self):
         runner = Recorder()
-        self.assertEqual(self.codex(runner).ask(self.CONVERSATION), "```vcl\n# QUESTION: Which sheet?\n```")
+        self.assertEqual(self.claude(runner).ask(self.CONVERSATION), "```vcl\n# QUESTION: Which sheet?\n```")
         (args, kwargs), = runner.calls
-        self.assertEqual(args, ["/opt/codex/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only",
-                                "--skip-git-repo-check", "--output-last-message", str(self.work / "last_message.txt"),
-                                "-"])
+        self.assertEqual(args, [self.PROGRAM] + CLAUDE_COMMAND[1:])
+        self.assertEqual(args[args.index("--tools") + 1], "")   # no tools: it can't run commands or read files
+        for flag in ("-p", "--no-session-persistence", "--safe-mode", "--strict-mcp-config",
+                     "--disable-slash-commands"):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--permission-prompts") + 1], "none")
         self.assertEqual((kwargs["cwd"], kwargs["stdin"], kwargs["stdout"], kwargs["stderr"]),
                          (str(self.work), subprocess.PIPE, subprocess.PIPE, subprocess.PIPE))
+        self.assertTrue(self.work.is_dir())   # an empty folder of its own, never the repo or the run folder
         self.assertNotIn("creationflags", kwargs)
         sent = runner.input.decode("utf-8")   # the whole prompt goes on stdin, never on the command line (D72)
         self.assertTrue(sent.startswith("THE PROMPT\n\nCONVERSATION\n"))
         self.assertTrue(sent.endswith(f"===== USER =====\n{REQUEST}\n"))
-        self.assertIn("Run no commands", (self.work / "AGENTS.md").read_text(encoding="utf-8"))
 
-    def test_signed_in_is_asked_once(self):   # `codex login status` before the first call (D80)
+    def test_the_reply_is_read_from_the_stream(self):
+        claude = self.claude(Recorder(reply="  the answer\n"))
+        self.assertEqual(claude.ask(self.CONVERSATION), "the answer")
+        text_only = stream("from the text block").replace(b'"type": "result"', b'"type": "other"')
+        self.assertEqual(self.claude(Recorder(reply=None, stdout=b"not json\n" + text_only)).ask(self.CONVERSATION),
+                         "from the text block")   # no result line: the assistant's text blocks
+
+    def test_signed_in_is_asked_once(self):   # `claude auth status` before the first call (D80, D147)
         runner = Recorder()
-        codex = self.codex(runner)
-        codex.ask(self.CONVERSATION)
-        codex.ask(self.CONVERSATION)
-        self.assertEqual([args for args, kwargs in runner.status], [["/opt/codex/bin/codex", "login", "status"]])
+        claude = self.claude(runner)
+        claude.ask(self.CONVERSATION)
+        claude.ask(self.CONVERSATION)
+        self.assertEqual([args for args, kwargs in runner.status], [[self.PROGRAM, "auth", "status"]])
         self.assertEqual(len(runner.calls), 2)
-        self.assertEqual(codex.signed_in(), (True, "Logged in using ChatGPT"))
+        self.assertEqual(claude.signed_in(), (True, "signed in (claude.ai, pro)"))
 
-    def test_signed_out_stops_before_codex_runs(self):   # signed out, `codex exec` would try OpenAI anyway (D80)
+    def test_signed_out_stops_before_claude_runs(self):
         runner = Recorder(status=Recorder.SIGNED_OUT)
-        codex = self.codex(runner)
-        with self.assertRaisesRegex(AiError, r"^Codex is not signed in \(`codex login status` says: Not logged in\)$"):
-            codex.ask(self.CONVERSATION)
+        claude = self.claude(runner)
+        with self.assertRaisesRegex(AiError, r"^Claude Code is not signed in \(`claude auth status` says: "
+                                             r"loggedIn: false\)$"):
+            claude.ask(self.CONVERSATION)
         with self.assertRaisesRegex(AiError, "not signed in"):
-            codex.ping()
+            claude.ping()
         self.assertEqual((runner.calls, len(runner.status)), ([], 2))   # asked again: they may have signed in since
         runner.status_reply = Recorder.SIGNED_IN
-        self.assertTrue(codex.ask(self.CONVERSATION).startswith("```vcl"))
+        self.assertTrue(claude.ask(self.CONVERSATION).startswith("```vcl"))
 
     def test_signed_in_answers(self):
-        cases = [((0, b"API key configured - sk-abc***-0000\nAuthentication is checked when you send a request.\n"),
-                  (True, "API key configured - sk-abc***-0000 Authentication is checked when you send a request.")),
-                 ((1, b"WARNING: proceeding\nNot logged in\n"), (False, "Not logged in")),
-                 ((2, b"error: unrecognized subcommand 'status'\n"), (None, "error: unrecognized subcommand 'status'")),
-                 ((2, b""), (None, "exit code 2"))]
+        cases = [(Recorder.SIGNED_IN, (True, "signed in (claude.ai, pro)")),
+                 ((0, b'{"loggedIn": true, "authMethod": "api_key"}', b""), (True, "signed in (api_key)")),
+                 ((0, b'{"loggedIn": true}', b""), (True, "signed in")),
+                 (Recorder.SIGNED_OUT, (False, "loggedIn: false")),
+                 ((1, b"", b"error: unknown command 'auth'\n"), (None, "error: unknown command 'auth'")),
+                 ((0, b'{"loggedIn": "maybe"}', b""), (None, '{"loggedIn": "maybe"}')),
+                 ((2, b"", b""), (None, "exit code 2"))]
         for status, expected in cases:
-            self.assertEqual(self.codex(Recorder(status=status)).signed_in(), expected)
-        runner = Recorder(status=(2, b"error: unrecognized subcommand 'status'\n"))   # an older Codex: carry on
-        self.assertTrue(self.codex(runner).ask(self.CONVERSATION).startswith("```vcl"))
+            self.assertEqual(self.claude(Recorder(status=status)).signed_in(), expected)
+        runner = Recorder(status=(1, b"", b"error: unknown command 'auth'\n"))   # can't say: carry on
+        self.assertTrue(self.claude(runner).ask(self.CONVERSATION).startswith("```vcl"))
+
+    def test_a_reply_that_says_signed_out(self):   # signed out after the first look (2.1.337's words)
+        runner = Recorder(reply="Not logged in · Please run /login", is_error=True, returncode=1)
+        claude = self.claude(runner)
+        with self.assertRaisesRegex(AiError, r"^Claude Code is not signed in \(it says: Not logged in · Please run "
+                                             r"/login\); run `claude auth login`$"):
+            claude.ask(self.CONVERSATION)
+        with self.assertRaises(AiError):
+            claude.ask(self.CONVERSATION)
+        self.assertEqual(len(runner.status), 2)   # looked again before the next call
+
+    def test_an_error_reply(self):
+        runner = Recorder(reply="API Error: 500 Internal server error", is_error=True, returncode=1)
+        with self.assertRaisesRegex(AiError, r"^Claude Code stopped with an error: API Error: 500 Internal server "
+                                             r"error$"):
+            self.claude(runner).ask(self.CONVERSATION)
 
     def test_windows_opens_no_console(self):
         runner = Recorder()
-        self.codex(runner, windows=True).ask(self.CONVERSATION)
+        self.claude(runner, windows=True).ask(self.CONVERSATION)
         self.assertEqual(runner.calls[0][1]["creationflags"], CREATE_NO_WINDOW)
         self.assertEqual(runner.status[0][1]["creationflags"], CREATE_NO_WINDOW)
 
     def test_failures(self):
-        cases = [(Recorder(), lambda name: None, "was not found: install it, run `codex login`"),
+        cases = [(Recorder(), lambda name: None, "was not found: install it, run `claude auth login`"),
                  (Recorder(hang=True), None, "no reply within 300 seconds"),
                  (Recorder(raises=PermissionError("denied")), None, "could not start"),
-                 (Recorder(returncode=1, stderr=b"progress\nerror: not logged in\n"), None,
-                  "exit code 1: progress | error: not logged in"),
+                 (Recorder(reply=None, returncode=1, stderr=b"progress\nerror: boom\n"), None,
+                  "exit code 1: progress | error: boom (is it signed in? run `claude auth login`)"),
                  (Recorder(reply=None), None, "finished without a reply"),
                  (Recorder(reply="  \n"), None, "finished without a reply")]
         for runner, which, words in cases:
             slow = {"clock": Clock()} if runner.hang else {}   # a time limit that passes at once
-            codex = self.codex(runner, **slow, **({"which": which} if which else {}))
-            (self.work).mkdir(parents=True, exist_ok=True)
-            (self.work / "last_message.txt").write_text("an old reply", encoding="utf-8")   # never read again
-            with self.assertRaisesRegex(AiError, words.replace("|", r"\|")):
-                codex.ask(self.CONVERSATION)
+            claude = self.claude(runner, **slow, **({"which": which} if which else {}))
+            with self.assertRaisesRegex(AiError, re.escape(words)):
+                claude.ask(self.CONVERSATION)
 
-    def test_ping_is_one_cheap_call(self):   # Test Codex (D77)
+    def test_ping_is_one_cheap_call(self):   # Test Claude (D77)
         runner = Recorder(reply="OK")
-        self.assertEqual(self.codex(runner).ping(), "OK")
+        self.assertEqual(self.claude(runner).ping(), "OK")
         (args, kwargs), = runner.calls
-        self.assertEqual(args[:6], ["/opt/codex/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only",
-                                    "--skip-git-repo-check"])
+        self.assertEqual(args, [self.PROGRAM] + CLAUDE_COMMAND[1:])
         sent = runner.input.decode("utf-8")
         self.assertEqual(sent, "Reply with the single word OK. Do nothing else.")   # no Orchestrator prompt
         self.assertNotIn("THE PROMPT", sent)
 
     def test_ping_failures_are_the_same_errors(self):
         with self.assertRaisesRegex(AiError, "exit code 1"):
-            self.codex(Recorder(returncode=1, stderr=b"error: not logged in")).ping()
+            self.claude(Recorder(reply=None, returncode=1, stderr=b"error: boom")).ping()
         with self.assertRaisesRegex(AiError, "finished without a reply"):
-            self.codex(Recorder(reply="")).ping()
+            self.claude(Recorder(reply="")).ping()
         self.assertEqual(FakeAI([]).ping(), "OK")
 
-    def test_a_slow_codex_is_stopped(self):
+    def test_a_slow_claude_is_stopped(self):
         runner = Recorder(hang=True)
-        with self.assertRaisesRegex(AiError, "no reply within 300 seconds"):
-            self.codex(runner, clock=Clock()).ask(self.CONVERSATION)
+        with self.assertRaisesRegex(AiError, "^Claude Code gave no reply within 300 seconds$"):
+            self.claude(runner, clock=Clock()).ask(self.CONVERSATION)
         self.assertEqual(runner.killed, 1)
 
-    def test_the_help_check_has_a_short_limit(self):   # `codex exec --help` answers at once (D77)
+    def test_the_help_check_has_a_short_limit(self):   # `claude --help` answers at once (D77)
         runner = Recorder(hang=True)
-        found = self.codex(runner, clock=Clock(step=29)).check()   # 29 s is in time, 58 s is not
-        self.assertEqual(found, ["Codex gave no reply within 30 seconds"])
+        found = self.claude(runner, clock=Clock(step=29)).check()   # 29 s is in time, 58 s is not
+        self.assertEqual(found, ["Claude Code gave no reply within 30 seconds"])
 
-    def test_offline_codex_is_stopped_at_once(self):   # Codex retries, then waits for the network for ever (D80)
-        said = (b"OpenAI Codex v0.166.0\nuser\nReply with OK\n"
-                b"ERROR: Reconnecting... 5/5\n"
-                b"warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion: "
-                b"URL error: Proxy connection failed: HTTP CONNECT failed with status 403\n"
-                b"ERROR: Reconnecting... waiting for network\n")   # codex-cli 0.166.0 behind a proxy that refused it
-        runner = Recorder(hang=True, stderr=said)
-        with self.assertRaisesRegex(AiError, r"^Codex can't reach OpenAI's servers: ERROR: Reconnecting\.\.\. 5/5 \| "
-                                    r"warning: Falling back .* status 403 \| ERROR: Reconnecting\.\.\. waiting for "
-                                    r"network$"):
-            self.codex(runner).ask(self.CONVERSATION)   # the real clock: stopped long before 300 seconds
+    def test_offline_claude_is_stopped_at_once(self):   # it would retry for minutes with no connection (D147)
+        runner = Recorder(hang=True, reply=None, stdout=stream(None) + RETRY_OFFLINE)
+        with self.assertRaisesRegex(AiError, r"^Claude Code can't reach Anthropic's servers: it is retrying with no "
+                                             r"connection$"):
+            self.claude(runner).ask(self.CONVERSATION)   # the real clock: stopped long before 300 seconds
         self.assertEqual(runner.killed, 1)
+        runner = Recorder(hang=True, reply=None, stdout=RETRY_OFFLINE, stderr=b"one\ntwo\nthree\nfour\n")
+        with self.assertRaisesRegex(AiError, r"connection: two \| three \| four$"):
+            self.claude(runner).ask(self.CONVERSATION)
 
-    def test_offline_words_only_count_from_exec(self):   # the help check is not watched: it answers at once
-        runner = Recorder(stdout=" ".join(CODEX_COMMAND).encode(), stderr=b"waiting for network\n")
-        self.assertEqual(self.codex(runner).check(), [])
+    def test_a_retry_the_servers_answered_is_not_offline(self):   # busy servers: Claude Code retries, then replies
+        runner = Recorder(stdout=RETRY_BUSY)
+        self.assertTrue(self.claude(runner).ask(self.CONVERSATION).startswith("```vcl"))
+        self.assertEqual(runner.killed, 0)
+
+    def test_offline_lines_only_count_from_a_call(self):   # the help check is not watched: it answers at once
+        runner = Recorder(stdout=" ".join(CLAUDE_COMMAND).encode() + b"\n" + RETRY_OFFLINE)
+        self.assertEqual(self.claude(runner).check(), [])
+
+    def test_the_stream_helpers(self):
+        self.assertTrue(no_connection(RETRY_OFFLINE))
+        for line in (RETRY_BUSY, b'{"type":"system","subtype":"init"}\n', b"api_retry error_status null\n",
+                     b'{"api_retry": [}\n'):
+            self.assertFalse(no_connection(line), line)
+        result, texts = read_stream(b"junk\n[1, 2]\n" + stream("hello"))
+        self.assertEqual((result["result"], texts), ("hello", ["hello"]))
+        self.assertEqual(read_stream(b""), (None, []))
 
     def test_cancel(self):   # the window's Cancel, from another thread (D74)
-        codex = None
-        runner = Recorder(during=lambda: codex.cancel(), hang=True)
-        codex = self.codex(runner)
+        claude = None
+        runner = Recorder(during=lambda: claude.cancel(), hang=True)
+        claude = self.claude(runner)
         with self.assertRaisesRegex(AiError, "^cancelled$"):
-            codex.ask(self.CONVERSATION)
+            claude.ask(self.CONVERSATION)
         self.assertEqual(runner.killed, 1)
         with self.assertRaisesRegex(AiError, "^cancelled$"):   # until reset, nothing more starts
-            codex.ask(self.CONVERSATION)
+            claude.ask(self.CONVERSATION)
         self.assertEqual(len(runner.calls), 1)
-        codex.reset()
-        codex.popen = Recorder()
-        self.assertTrue(codex.ask(self.CONVERSATION).startswith("```vcl"))
+        claude.reset()
+        claude.popen = Recorder()
+        self.assertTrue(claude.ask(self.CONVERSATION).startswith("```vcl"))
 
-    def test_windows_stops_the_whole_tree(self):   # codex.cmd -> node -> codex.exe (D80)
+    def test_windows_stops_the_whole_tree(self):   # claude.cmd -> claude.exe (D80, D147)
         killed = []
-        codex = None
-        runner = Recorder(during=lambda: codex.cancel(), hang=True)
-        codex = self.codex(runner, windows=True, kill_tree=killed.append)
+        claude = None
+        runner = Recorder(during=lambda: claude.cancel(), hang=True)
+        claude = self.claude(runner, windows=True, kill_tree=killed.append)
         with self.assertRaisesRegex(AiError, "^cancelled$"):
-            codex.ask(self.CONVERSATION)
-        self.assertEqual((killed, runner.killed), ([4242], 1))   # taskkill /T, then the first process itself
+            claude.ask(self.CONVERSATION)
+        self.assertEqual((killed, runner.killed), ([4242], 1))   # taskkill /T by its PID, then the first process
         killed.clear()
         with self.assertRaises(AiError):
-            self.codex(Recorder(hang=True), windows=False, kill_tree=killed.append, clock=Clock()).ping()
+            self.claude(Recorder(hang=True), windows=False, kill_tree=killed.append, clock=Clock()).ping()
         self.assertEqual(killed, [])   # elsewhere one process is all there is
 
-    def test_a_command_line_without_out(self):
-        with self.assertRaisesRegex(AiError, "has no {out}"):
-            self.codex(Recorder(), command=["codex", "exec", "-"]).ask(self.CONVERSATION)
-
     def test_check_the_flags(self):
-        full = " ".join(CODEX_COMMAND).encode()
-        self.assertEqual(self.codex(Recorder(stdout=full)).check(), [])
-        found = self.codex(Recorder(stdout=b"--ephemeral --sandbox --output-last-message")).check()
-        self.assertEqual(found, ["`codex exec --help` doesn't list --skip-git-repo-check: update the Codex command "
-                                 "line in settings.json"])
-        self.assertIn("was not found", self.codex(Recorder(), which=lambda name: None).check()[0])
+        full = " ".join(CLAUDE_COMMAND).encode()
+        self.assertEqual(self.claude(Recorder(stdout=full)).check(), [])
+        short = " ".join(f for f in CLAUDE_COMMAND if f != "--permission-prompts").encode()
+        self.assertEqual(self.claude(Recorder(stdout=short)).check(),
+                         ["`claude --help` doesn't list --permission-prompts: update the Claude Code command line in "
+                          "settings.json"])
+        self.assertEqual(self.claude(Recorder(stdout=full, returncode=1)).check(),
+                         ["`claude --help` stopped with exit code 1"])
+        self.assertIn("was not found", self.claude(Recorder(), which=lambda name: None).check()[0])
 
-    def test_the_real_codex_help_lists_every_flag(self):   # from `codex exec --help`, codex-cli 0.166.0 (D80)
-        help_lines = ["Usage: codex exec [OPTIONS] [PROMPT]",
-                      "  [PROMPT]  Initial instructions for the agent. If not provided as an argument (or if `-` is "
-                      "used), instructions are read from stdin.",
-                      "  -s, --sandbox <SANDBOX_MODE>  [possible values: read-only, workspace-write, danger-full-access]",
-                      "      --skip-git-repo-check  Allow running Codex outside a Git repository",
-                      "      --ephemeral  Run without persisting session files to disk",
-                      "  -o, --output-last-message <FILE>  Specifies file where the last message from the agent "
-                      "should be written"]
+    def test_the_real_claude_help_lists_every_flag(self):   # from `claude --help`, Claude Code 2.1.337 (D147)
+        help_lines = ["  --disable-slash-commands              Disable all skills and commands",
+                      "  --no-session-persistence              Don't save sessions to disk; they can't",
+                      "  --output-format <format>              Output format (only works with --print):",
+                      "  --permission-prompts <target>         Who answers permission prompts with",
+                      "  -p, --print                           Print response and exit (useful for",
+                      "  --safe-mode                           Start with all customizations",
+                      "  --strict-mcp-config                   Only use MCP servers from --mcp-config,",
+                      '  --tools <tools...>                    Built-in tools to make available: "" for',
+                      "                                        none, \"default\" for the default set, or",
+                      "  --verbose                             Override the verbose setting"]
         runner = Recorder(stdout="\n".join(help_lines).encode())
-        self.assertEqual(self.codex(runner).check(), [])
-        self.assertIn("read-only", help_lines[2])
+        self.assertEqual(self.claude(runner).check(), [])
 
     def test_the_conversation(self):
         text = render("P", [{"role": "user", "text": "a"}, {"role": "assistant", "text": "b"},
@@ -855,27 +913,44 @@ class Codex(unittest.TestCase):
 class Settings(unittest.TestCase):
     def test_defaults_and_overrides(self):
         data = Path(tempfile.mkdtemp())
-        self.assertEqual(K.load_settings(data), {"ai": "codex", "codex_command": CODEX_COMMAND, "codex_timeout": 300,
-                                                 "show_recipe": False, "measure_strength": False,
-                                                 "data_controls_confirmed": False, "practice_confirmed": False,
-                                                 "macro_folder": ""})
-        (data / "settings.json").write_text('{"codex_timeout": 600}', encoding="utf-8")
-        self.assertEqual(K.load_settings(data)["codex_timeout"], 600)
-        self.assertIsInstance(K.make_ai(K.load_settings(data), data), CodexAI)
+        self.assertEqual(K.load_settings(data), {"ai": "claude", "claude_command": CLAUDE_COMMAND,
+                                                 "claude_timeout": 300, "show_recipe": False,
+                                                 "measure_strength": False, "data_controls_confirmed": False,
+                                                 "practice_confirmed": False, "macro_folder": ""})
+        (data / "settings.json").write_text('{"claude_timeout": 600}', encoding="utf-8")
+        self.assertEqual(K.load_settings(data)["claude_timeout"], 600)
+        self.assertIsInstance(K.make_ai(K.load_settings(data), data), ClaudeAI)
         settings = K.load_settings(data)
         settings["show_recipe"] = True
         K.save_settings(data, settings)
         self.assertEqual(K.load_settings(data), settings)
-        for text, words in [('{"model": "x"}', "unknown settings model"), ('{"ai": "gpt"}', "codex or fake"),
-                            ('{"codex_command": "codex exec"}', "a list of strings"),
-                            ('{"codex_timeout": "300"}', "whole number of seconds"),
-                            ('{"codex_timeout": 5}', "from 10 to 3600"),
+        for text, words in [('{"model": "x"}', "unknown settings model"), ('{"ai": "gpt"}', "claude or fake"),
+                            ('{"claude_command": "claude -p"}', "a list of strings"),
+                            ('{"claude_timeout": "300"}', "whole number of seconds"),
+                            ('{"claude_timeout": 5}', "from 10 to 3600"),
                             ('{"show_recipe": "yes"}', "show_recipe must be true or false")]:
             (data / "settings.json").write_text(text, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, words):
                 K.load_settings(data)
         with self.assertRaisesRegex(ValueError, "needs its replies"):
             K.make_ai({"ai": "fake"}, data)
+
+    def test_settings_saved_with_codex_move_to_claude(self):   # D147
+        data = Path(tempfile.mkdtemp())
+        old = {"ai": "codex", "codex_command": ["codex", "exec", "--output-last-message", "{out}", "-"],
+               "codex_timeout": 600, "show_recipe": True, "data_controls_confirmed": True,
+               "practice_confirmed": True, "macro_folder": "D:\\Macros"}
+        (data / "settings.json").write_text(json.dumps(old), encoding="utf-8")
+        settings = K.load_settings(data)
+        self.assertEqual(settings, {"ai": "claude", "claude_command": CLAUDE_COMMAND, "claude_timeout": 600,
+                                    "show_recipe": True, "measure_strength": False,
+                                    "data_controls_confirmed": False,   # asked again: it was ChatGPT's setting
+                                    "practice_confirmed": True, "macro_folder": "D:\\Macros"})
+        self.assertIsInstance(K.make_ai(settings, data), ClaudeAI)
+        (data / "settings.json").write_text('{"codex_timeout": 120, "claude_timeout": 900}', encoding="utf-8")
+        self.assertEqual(K.load_settings(data)["claude_timeout"], 900)   # a Claude setting wins
+        (data / "settings.json").write_text('{"ai": "fake", "data_controls_confirmed": true}', encoding="utf-8")
+        self.assertTrue(K.load_settings(data)["data_controls_confirmed"])   # nothing of Codex's: unchanged
 
 
 class Ask(unittest.TestCase):   # python compiler/vclc.py ask

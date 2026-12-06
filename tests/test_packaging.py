@@ -78,15 +78,16 @@ class BuildTools(unittest.TestCase):
             self.assertNotIn(words, text)
         self.assertNotIn("${{ inputs", text.split("steps:", 1)[1])   # the tag reaches a step only as $env:TAG
 
-    def test_the_workflow_checks_the_real_codex_before_a_release(self):   # D80
+    def test_the_workflow_checks_the_real_claude_code_before_a_release(self):   # D147 (D80 did it for Codex)
         text = (ROOT / ".github" / "workflows" / "build-exe.yml").read_text(encoding="utf-8")
-        version = re.search(r"@openai/codex@(\d+\.\d+\.\d+)", text)
-        self.assertIsNotNone(version, "the Codex CLI must be pinned to one version")
-        for words in ("codex-check:", "tests.test_codex_process", "tests.test_codex_live", 'KRONOS_LIVE_CODEX: "1"',
-                      "needs: [build, codex-check]"):
+        version = re.search(r"@anthropic-ai/claude-code@(\d+\.\d+\.\d+)", text)
+        self.assertIsNotNone(version, "the Claude Code CLI must be pinned to one version")
+        for words in ("claude-check:", "tests.test_claude_process", "tests.test_claude_live", 'KRONOS_LIVE_CLAUDE: "1"',
+                      "needs: [build, claude-check]"):
             self.assertIn(words, text)
-        self.assertIn(f"codex-cli {version[1]}", (ROOT / "compiler" / "kronos_ai.py").read_text(encoding="utf-8")
-                      .replace("Codex CLI ", "codex-cli "))   # the adapter names the version it was checked with
+        self.assertNotIn("codex", text.lower().replace("as d80 did for codex", ""))   # no Codex left in the build
+        self.assertIn(f"Claude Code CLI {version[1]}", (ROOT / "compiler" / "kronos_ai.py").read_text(encoding="utf-8"))
+        # the adapter names the version it was checked with
 
 
 class Frozen(unittest.TestCase):

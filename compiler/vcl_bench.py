@@ -4,9 +4,9 @@
     python compiler/vclc.py bench CANDIDATES [--today D] [--json FILE]   score the candidate recipes
 
 The items are the held-out pairs in data/eval: never trained on, paraphrased or repaired (D59). A writer (Claude as the
-Orchestrator today, Codex, our model from March 2027) sees an item's request and its **contract**: the names and types
-the hidden TESTs call (a TASK's PROC, KIND, ARGS and RET; a BUILD's NAME and its modMain.RunHeadless SIG; a
-DOCUMENT's NAME, TEMPLATE and ARGS). Nothing else
+Orchestrator today or as Claude Code through KRONOS, our model from March 2027) sees an item's request and its
+**contract**: the names and types the hidden TESTs call (a TASK's PROC, KIND, ARGS and RET; a BUILD's NAME and its
+modMain.RunHeadless SIG; a DOCUMENT's NAME, TEMPLATE and ARGS). Nothing else
 of the reference recipe.
 
 A candidate is a file CANDIDATES/<id>.vcl (a recipe, or a whole AI reply with one vcl block). It is scored in four

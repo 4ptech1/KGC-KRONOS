@@ -130,7 +130,7 @@ const doc = new Document({
         ['4. Save', 'Type your real sheet names and download the macro (.bas), or make the changes on a copy of your workbook.', 'Builds the macro with import steps, a practice run, and the changed copy.'],
       ], [1500, 3900, 3626]),
       spacer(),
-      p([b('Two ways to copy for the AI. '), t('"for the Orchestrator" is for your claude.ai Orchestrator project, which already has KRONOS\'s instructions. "with instructions" is for ChatGPT or any new chat: it includes everything the AI needs.')]),
+      p([b('Two ways to copy for the AI. '), t('"for the Orchestrator" is for your claude.ai Orchestrator project, which already has KRONOS\'s instructions. "with instructions" is for a new Claude chat: it includes everything the AI needs.')]),
 
       h1('5. Recipes you already have'),
       p('If a recipe came to you in a file, there is no need to copy and paste it. Click "Open a recipe file…" and choose the file: a .vcl, .txt or .md file, or a Word document (.docx).'),

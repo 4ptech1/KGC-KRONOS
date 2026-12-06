@@ -6,7 +6,7 @@ import os
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from kronos_ai import CODEX_COMMAND
+from kronos_ai import CLAUDE_COMMAND
 
 STATUS_WORDS = {"proven": "Proven", "not_proven": "Not proven", "question": "Waiting for an answer",
                 "ai_error": "No reply from the AI", "cancelled": "Cancelled", "new": "Not started"}
@@ -21,8 +21,8 @@ HELP = [
                        "beside it: try the macro in a new, empty workbook first, then Check a practice run."),
     ("Staying safe", "KRONOS never opens, changes or runs your workbooks. You run the macro yourself in Excel, "
                      "on a copy of your workbook first.\n"
-                     "Use practice requests with invented data only, for now. Keep \"Improve the model for "
-                     "everyone\" turned off in ChatGPT's Data Controls."),
+                     "Use practice requests with invented data only, for now. Keep \"Help improve Claude\" turned "
+                     "off in your Claude privacy settings (claude.ai > Settings > Privacy)."),
     ("Where things are kept", "Every run is saved in the runs folder of the data folder shown below: your "
                               "request, the conversation, the recipes and the report. Nothing goes into the "
                               "project's public code."),
@@ -87,9 +87,9 @@ class SettingsDialog(Dialog):
         ttk.Label(grid, text="(empty: the macros folder inside the data folder)", style="Muted.TLabel"
                   ).grid(row=3, column=1, sticky="w", padx=10)
 
-        ttk.Label(grid, text="Wait for Codex up to", style="Panel.TLabel").grid(row=4, column=0, sticky="w",
+        ttk.Label(grid, text="Wait for Claude up to", style="Panel.TLabel").grid(row=4, column=0, sticky="w",
                                                                                 pady=(10, 4))
-        self.timeout = tk.StringVar(value=str(s["codex_timeout"]))
+        self.timeout = tk.StringVar(value=str(s["claude_timeout"]))
         row = ttk.Frame(grid, style="Panel.TFrame")
         row.grid(row=4, column=1, sticky="w", padx=10, pady=(10, 4))
         ttk.Spinbox(row, from_=10, to=3600, increment=30, textvariable=self.timeout, width=7,
@@ -103,10 +103,10 @@ class SettingsDialog(Dialog):
         ttk.Checkbutton(self.win, variable=self.strength, text="Measure how strong the tests are (slower)"
                         ).pack(anchor="w", pady=(4, 0))
 
-        ttk.Label(self.win, text="Codex command line (advanced), one part per line", style="Section.TLabel"
+        ttk.Label(self.win, text="Claude Code command line (advanced), one part per line", style="Section.TLabel"
                   ).pack(anchor="w", pady=(14, 2))
         self.command = app.text_box(self.win, 8, mono=True)
-        self.command.insert("1.0", "\n".join(s["codex_command"]))
+        self.command.insert("1.0", "\n".join(s["claude_command"]))
         self.command.pack(fill="x")
         ttk.Button(self.win, text="Reset to default", command=self.reset_command).pack(anchor="w", pady=(4, 0))
 
@@ -134,18 +134,18 @@ class SettingsDialog(Dialog):
 
     def reset_command(self):
         self.command.delete("1.0", "end")
-        self.command.insert("1.0", "\n".join(CODEX_COMMAND))
+        self.command.insert("1.0", "\n".join(CLAUDE_COMMAND))
 
     def changes(self):
         """What the person set, as the controller takes it; ValueError for what is not a whole number."""
         try:
             timeout = int(self.timeout.get().strip())
         except ValueError:
-            raise ValueError("Wait for Codex: type a whole number of seconds, from 10 to 3600.") from None
+            raise ValueError("Wait for Claude: type a whole number of seconds, from 10 to 3600.") from None
         parts = [line.strip() for line in self.command.get("1.0", "end").splitlines() if line.strip()]
-        return {"macro_folder": self.macro_folder.get().strip(), "codex_timeout": timeout,
+        return {"macro_folder": self.macro_folder.get().strip(), "claude_timeout": timeout,
                 "show_recipe": self.show_recipe.get(), "measure_strength": self.strength.get(),
-                "codex_command": parts or list(CODEX_COMMAND)}
+                "claude_command": parts or list(CLAUDE_COMMAND)}
 
     def save(self):
         try:
@@ -175,7 +175,7 @@ class RecipeWindow(Dialog):
         self.was_working = self.c.working
         self.heading("Recipe (advanced)")
         self.muted("This is the recipe KRONOS tests. Change it only if you know the recipe language. Re-check "
-                   "tests your change; Ask Codex to fix sends it back with the problems.", wrap=820).pack(
+                   "tests your change; Ask Claude to fix sends it back with the problems.", wrap=820).pack(
             anchor="w", pady=(2, 8))
         body = ttk.Frame(self.win, style="Panel.TFrame")
         body.pack(fill="both", expand=True)
@@ -206,7 +206,7 @@ class RecipeWindow(Dialog):
         self.status = app.label(bottom, "", "Panel.TLabel", wrap=420)
         self.status.pack(side="left")
         ttk.Button(bottom, text="Close", command=self.close).pack(side="right")
-        self.fix_btn = ttk.Button(bottom, text="Ask Codex to fix", command=self.fix)
+        self.fix_btn = ttk.Button(bottom, text="Ask Claude to fix", command=self.fix)
         self.fix_btn.pack(side="right", padx=8)
         self.tidy_btn = ttk.Button(bottom, text="Tidy layout", command=self.tidy)
         self.tidy_btn.pack(side="right")

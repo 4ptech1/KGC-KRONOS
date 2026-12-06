@@ -306,7 +306,7 @@
     const box = el('textarea', { class: 'box copy-box', rows: '8', readonly: 'readonly', hidden: 'hidden' })
     const reply = el('textarea', { class: 'box reply', rows: '8', spellcheck: 'false', id: `${where.id}-reply` })
     const orchestrator = el('button', { type: 'button', class: 'copy-orchestrator' }, `Copy ${label} for the Orchestrator`)
-    const instructions = el('button', { type: 'button', class: 'copy-instructions' }, `Copy ${label} with instructions (ChatGPT or a new chat)`)
+    const instructions = el('button', { type: 'button', class: 'copy-instructions' }, `Copy ${label} with instructions (a new Claude chat)`)
     orchestrator.addEventListener('click', () => copyText(texts.orchestrator, box, note))
     instructions.addEventListener('click', () => copyText(texts.instructions, box, note))
     const check = el('button', { type: 'button', class: 'check-reply' }, 'Check the reply')
@@ -315,7 +315,7 @@
       el('h2', {}, 'Send this to your AI chat'),
       el('p', { class: 'muted small-gap' }, 'Copy the message, paste it into your AI chat, then copy the AI\'s whole ' +
         'reply and paste it here. Use "for the Orchestrator" in your claude.ai Orchestrator project (it already has ' +
-        'KRONOS\'s instructions); use "with instructions" in ChatGPT or any new chat.'),
+        'KRONOS\'s instructions); use "with instructions" in a new Claude chat.'),
       el('div', { class: 'buttons' }, [orchestrator, instructions]),
       box,
       el('p', { class: 'note', id: note, hidden: 'hidden' }),
@@ -403,7 +403,7 @@
       el('strong', {}, 'If you use the claude.ai Orchestrator project: '),
       'KRONOS doesn\'t know whether its instructions are the newest. Copy them, open your Orchestrator project on ' +
         'claude.ai, open its project instructions, replace all of the text with what you copied, and save. Then click ' +
-        '"I have updated them". (ChatGPT or a new chat needs nothing: use "with instructions".)',
+        '"I have updated them". (A new Claude chat needs nothing: use "with instructions".)',
       el('div', { class: 'buttons' }, [copy, done]),
       box,
       el('p', { class: 'note', id: 'prompt-note-text', hidden: 'hidden' }),

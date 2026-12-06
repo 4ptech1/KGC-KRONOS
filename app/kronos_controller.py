@@ -20,11 +20,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "compiler"))
 import kronos_engine as engine  # noqa: E402
-from kronos_ai import AiError, CodexAI  # noqa: E402
+from kronos_ai import AiError, ClaudeAI  # noqa: E402
 from vcl_codegen import CompileError, starter_value  # noqa: E402
 from vcl_fmt import FormatError, format_text  # noqa: E402
 
-MIN_REQUEST = 20   # characters: shorter than this is not a request Codex can work from
+MIN_REQUEST = 20   # characters: shorter than this is not a request Claude can work from
 STEPS = ("ask", "question", "review", "save")
 STAGES = {"checking": "Checking the recipe", "testing": "Testing it on practice data",
           "building": "Building the macro", "measuring": "Measuring how strong the tests are"}
@@ -32,9 +32,10 @@ STAGES = {"checking": "Checking the recipe", "testing": "Testing it on practice 
 
 LOGIN_WORDS = ("login", "log in", "logged in", "sign in", "signed in", "sign-in", "auth", "401", "credential",
                "token")
-GIVE_UP = " (is it signed in? run `codex login`)"   # the adapter adds this to every exit-code message
-SIGN_IN = ("Codex isn't signed in. Open a Command Prompt, type codex login, sign in with your ChatGPT account, then "
-           "press Try again.")
+GIVE_UP = " (is it signed in? run `claude auth login`)"   # the adapter adds this to every exit-code message
+SIGN_IN = ("Claude Code isn't signed in. Open a Command Prompt, type claude auth login, sign in with your Claude "
+           "account, then press Try again.")
+LIMIT_WORDS = ("usage limit", "hit your limit", "rate limit", "limit reached")   # Claude's own words when it is used up
 
 
 def duration(seconds):
@@ -45,35 +46,39 @@ def duration(seconds):
 
 def plain_error(note):
     """(words, details): what the AI's failure means for the person, and the adapter's own text (D77).
-    The adapter adds a signed-in hint to every exit-code message, so only what Codex itself said counts."""
+    The adapter adds a signed-in hint to every exit-code message, so only what Claude Code itself said counts."""
     text = note.split("the AI gave no reply: ", 1)[-1].strip()
     low = text.lower()
     if low == "cancelled":
         return "Cancelled.", ""
     if "was not found" in low:
-        return ("Codex isn't installed on this PC, or KRONOS can't find it. Install the Codex CLI (the setup "
+        return ("Claude Code isn't installed on this PC, or KRONOS can't find it. Install Claude Code (the setup "
                 "guide has the steps), then press Try again."), text
-    if low.startswith("codex is not signed in"):   # `codex login status` said so (D80)
+    if low.startswith("claude code is not signed in"):   # `claude auth status` or its reply said so (D147)
         return SIGN_IN, text
-    if low.startswith("codex can't reach openai"):   # it was waiting for the network (D80)
-        return ("Codex can't reach OpenAI over the internet. Check the PC is online, then press Try again. On the "
-                "work PC, IT may need to let Codex through the firewall or proxy."), text
+    if low.startswith("claude code can't reach anthropic"):   # it was retrying with no connection (D147)
+        return ("Claude Code can't reach Anthropic over the internet. Check the PC is online, then press Try again. "
+                "On the work PC, IT may need to let Claude Code through the firewall or proxy."), text
+    if low.startswith("claude code stopped with an error"):   # Claude's own error reply, such as a used-up limit
+        if any(word in low for word in LIMIT_WORDS):
+            return ("Your Claude usage limit is used up for now. Wait until it resets (Claude's message says when), "
+                    "then press Try again."), text
+        return ("Claude Code stopped with an error. Press Try again. If it keeps happening, open Settings and press "
+                "Test Claude."), text
     if "exit code" in low:
         said = text.split(": ", 1)[-1].replace(GIVE_UP, "").lower()
         if any(word in said for word in LOGIN_WORDS):
             return SIGN_IN, text
-        return ("Codex stopped with an error. Press Try again. If it keeps happening, open Settings and press "
-                "Test Codex."), text
+        return ("Claude Code stopped with an error. Press Try again. If it keeps happening, open Settings and press "
+                "Test Claude."), text
     m = re.search(r"within (\d+) seconds", text)
     if m:
-        return (f"Codex took longer than {duration(int(m[1]))}. Try again, or make the request smaller. Settings "
+        return (f"Claude took longer than {duration(int(m[1]))}. Try again, or make the request smaller. Settings "
                 "can allow more time."), text
     if "could not start" in low:
-        return "Windows would not start Codex. Ask IT whether Codex may run on this PC.", text
+        return "Windows would not start Claude Code. Ask IT whether Claude Code may run on this PC.", text
     if "finished without a reply" in low:
-        return "Codex finished without an answer. Press Try again.", text
-    if "has no {out}" in low:
-        return ("The Codex command line in Settings has lost its {out} part. Press Reset to default there."), text
+        return "Claude finished without an answer. Press Try again.", text
     if "fake ai has only" in low:
         return "The practice AI has no more replies.", text
     return "Something went wrong with the AI. Press Try again.", text
@@ -98,10 +103,10 @@ class Controller:
         self.run = None
         self.step, self.working, self.origin = "ask", False, "ask"
         self.notice, self.notice_detail = "", ""
-        self.testing, self.test_result = False, None   # Test Codex: (ok, words, details) when it is done
+        self.testing, self.test_result = False, None   # Test Claude: (ok, words, details) when it is done
         self.checklist_items = None                    # start_checklist: [(item, ok, detail)] when it is done
         self.suggesting, self.suggest_result = False, None   # Suggest for the corpus: (ok, words) when done
-        self.asked = False            # Codex asked a question in this run (the step bar shows Questions)
+        self.asked = False            # Claude asked a question in this run (the step bar shows Questions)
         self.assumptions_ok = False   # the person ticked "I checked these assumptions"
         self.saved = None             # the path of the module the person saved
         self.practice_result = None   # (ok, words, details) of the last practice run checked (D81)
@@ -118,31 +123,31 @@ class Controller:
     def checklist(self):
         """[(item, ok, detail)]: what the first-run dialog shows."""
         items = []
-        if isinstance(self.ai, CodexAI):
+        if isinstance(self.ai, ClaudeAI):
             try:
                 found, problems = self.ai.program(), []
                 problems = self.ai.check()
-                items += [("codex_found", True, found), ("codex_flags", not problems, "; ".join(problems))]
+                items += [("claude_found", True, found), ("claude_flags", not problems, "; ".join(problems))]
             except AiError as exc:
-                items += [("codex_found", False, str(exc)), ("codex_flags", False, "")]
-            items.append(self._signed_in() if items[0][1] else ("codex_signed_in", False, ""))
+                items += [("claude_found", False, str(exc)), ("claude_flags", False, "")]
+            items.append(self._signed_in() if items[0][1] else ("claude_signed_in", False, ""))
         else:
-            items += [("codex_found", True, "the practice AI"), ("codex_flags", True, ""),
-                      ("codex_signed_in", True, "")]
+            items += [("claude_found", True, "the practice AI"), ("claude_flags", True, ""),
+                      ("claude_signed_in", True, "")]
         return items + [("data_controls", self.settings["data_controls_confirmed"], ""),
                         ("data_folder", True, str(self.data)),
                         ("practice", self.settings["practice_confirmed"], "")]
 
     def _signed_in(self):
-        """("codex_signed_in", ok, detail): ok is True, False, or None when this Codex can't say (D80)."""
+        """("claude_signed_in", ok, detail): ok is True, False, or None when this Claude Code can't say (D80)."""
         try:
             state, said = self.ai.signed_in()
         except AiError as exc:
             state, said = None, str(exc)
-        return ("codex_signed_in", state, said)
+        return ("claude_signed_in", state, said)
 
     def start_checklist(self):
-        """Look for Codex on the worker thread: starting it can take seconds on a locked-down PC, and the window
+        """Look for Claude on the worker thread: starting it can take seconds on a locked-down PC, and the window
         must not freeze (D77). checklist_items is [(item, ok, detail)] when it is done."""
         if self.working or self.testing:
             raise ValueError("wait for the work to finish first")
@@ -156,8 +161,8 @@ class Controller:
         try:
             items = self.checklist()
         except Exception as exc:   # the dialog must hear about any failure
-            items = [("codex_found", False, f"{type(exc).__name__}: {exc}"), ("codex_flags", False, ""),
-                     ("codex_signed_in", False, ""), ("data_controls", self.settings["data_controls_confirmed"], ""),
+            items = [("claude_found", False, f"{type(exc).__name__}: {exc}"), ("claude_flags", False, ""),
+                     ("claude_signed_in", False, ""), ("data_controls", self.settings["data_controls_confirmed"], ""),
                      ("data_folder", True, str(self.data)), ("practice", self.settings["practice_confirmed"], "")]
         self.events.put({"type": "checklist", "items": items})
 
@@ -170,20 +175,18 @@ class Controller:
         self.apply_settings({key: value})
 
     def apply_settings(self, changes):
-        """Check, save and apply settings (the Settings dialog's Save): all or none. The Codex time limit and
+        """Check, save and apply settings (the Settings dialog's Save): all or none. The Claude time limit and
         command line reach the live adapter, so no restart is needed (D77)."""
         if self.working or self.testing:
             raise ValueError("wait for the work to finish, or cancel it, before changing settings")
         changed = dict(self.settings, **changes)
         engine.check_settings(changed)
-        if "{out}" not in changed["codex_command"]:
-            raise ValueError("the Codex command line must keep its {out} part: it is where Codex writes its reply")
         engine.save_settings(self.data, changed)
         self.settings = changed
-        if isinstance(self.ai, CodexAI):
-            self.ai.timeout, self.ai.command = changed["codex_timeout"], list(changed["codex_command"])
+        if isinstance(self.ai, ClaudeAI):
+            self.ai.timeout, self.ai.command = changed["claude_timeout"], list(changed["claude_command"])
 
-    # ---------- Test Codex (one call) ----------
+    # ---------- Test Claude (one call) ----------
 
     def test_ai(self):
         """One cheap call to the AI, on the worker thread; test_result is (ok, words, details) when it is done."""
@@ -202,7 +205,7 @@ class Controller:
             reply = self.ai.ping()
             ok, words, details = bool(reply.strip()), f"{self.ai_title} answered, so it is installed and signed in.", ""
             if not ok:
-                words, details = plain_error("Codex finished without a reply")
+                words, details = plain_error("Claude Code finished without a reply")
         except AiError as exc:
             ok, (words, details) = False, plain_error(str(exc))
         except Exception as exc:   # the dialog must hear about any failure
@@ -226,7 +229,7 @@ class Controller:
         self._start(self.run.start, "ask")
 
     def answer(self, text):
-        """Step 2: the answer to Codex's question."""
+        """Step 2: the answer to Claude's question."""
         self._need("question")
         self._start(lambda: self.run.answer(text), "question")
 
@@ -330,7 +333,7 @@ class Controller:
     @property
     def ai_label(self):
         """The AI's name inside a sentence; ai_title starts a sentence with it."""
-        return "Codex" if getattr(self.ai, "name", "") == "codex" else "the practice AI"
+        return "Claude" if getattr(self.ai, "name", "") == "claude" else "the practice AI"
 
     @property
     def ai_title(self):
@@ -365,7 +368,7 @@ class Controller:
         return self.run.question if self.run else ""
 
     def step_bar(self):
-        """[(step, state)]: state is done, current, todo or skipped (Questions when Codex asked none)."""
+        """[(step, state)]: state is done, current, todo or skipped (Questions when Claude asked none)."""
         here = STEPS.index(self.step)
         out = []
         for i, step in enumerate(STEPS):
