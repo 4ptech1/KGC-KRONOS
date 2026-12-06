@@ -803,7 +803,9 @@ class Serving(unittest.TestCase):
                 try:
                     began = time.monotonic()
                     for n in range(100):
-                        connection.request("GET", "/toolchain/manifest.json")
+                        # addressed to localhost, as the page is: serve.ps1 (Windows' HttpListener) answers 400 to any
+                        # other name; connected to 127.0.0.1, so that Windows doesn't try ::1 first
+                        connection.request("GET", "/toolchain/manifest.json", headers={"Host": f"localhost:{PORT}"})
                         response = connection.getresponse()
                         response.read()
                         self.assertEqual(response.status, 200)
