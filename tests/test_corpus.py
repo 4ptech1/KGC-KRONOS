@@ -119,9 +119,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(vcl_corpus.check_item(held), ["c005: a held-out pair is never paraphrased (D59)"])
 
     def test_the_request_is_plain_text(self):
-        (self.folder / "task.txt").write_text("Too short\n")
+        (self.folder / "task.txt").write_text("Too short\n", encoding="utf-8")
         self.assertIn("task.txt must be 20 to 1500 characters of plain printable ASCII", self.problems()[0])
-        (self.folder / "task.txt").write_text("Copy the rows that aren't ‘accepted’ to a new sheet please.\n")
+        (self.folder / "task.txt").write_text("Copy the rows that aren't ‘accepted’ to a new sheet please.\n", encoding="utf-8")
         self.assertIn("plain printable ASCII", self.problems()[0])
 
     def test_the_spec_must_be_canonical_valid_and_0_6(self):

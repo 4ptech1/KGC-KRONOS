@@ -143,7 +143,7 @@ def write_all(dest, train, val, manifest):
     files = {}
     for name, rows in (("train.jsonl", train), ("val.jsonl", val)):
         text = "".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in rows)
-        (dest / name).write_text(text, encoding="utf-8")
+        (dest / name).write_text(text, encoding="utf-8", newline="\n")   # the bytes the hash is of, also on Windows (D146)
         files[name] = digest(text)
     manifest = dict(manifest, files=files)
     (dest / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
