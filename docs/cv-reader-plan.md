@@ -1,0 +1,91 @@
+# The CV reader (D148)
+
+Boss, 7 Dec 2026: KRONOS learns BlueForce's "Digitize CV" step. Today a person looks at a worker's CV and types it into
+BlueForce's standard CV form (the BF CV). The reader does the first pass: it fills in the form and says how sure it is
+of each field, and a person checks it.
+
+## What it is, and what it is not
+
+- **It reads; it is not trained.** A few dozen CVs can measure a reader but cannot teach one. The text comes from the
+  PDF itself, or from Tesseract (an open OCR model, Apache 2.0) for scans and photos. Plain written rules then find the
+  fields.
+- **Printed text only.** Handwriting, blurred photos and unusual layouts come out empty or unsure. The reader says so
+  instead of guessing.
+- **Offline.** No cloud OCR and no AI chat ever sees a CV.
+
+## Rules for the data (non-negotiable)
+
+- Real CVs, their text, drafts and scores stay on Boss's PC, outside this repo. `cv_read.py` refuses to write inside it.
+- No CV, page text or single answer goes into an AI chat. Claude sees only totals (how many fields right, wrong or
+  missing), and fixes the rules from those.
+- Aadhaar, PAN, passport and long account numbers are masked to the last four characters as soon as the text is read,
+  before anything is written to disk. This works on what was read: a number the OCR garbled (a letter among the digits,
+  or split over two lines) can slip through, so the text folder is personal data all the same.
+- Tests, examples and documents in this repo use invented CVs only.
+- Nothing is trained (D124's rule stands except for running the OCR model, D148).
+
+## Parts
+
+| File | What it does |
+| --- | --- |
+| `reader/cv_text.py` | A PDF, photo, Word or text file to page text with a reading confidence; masks identity numbers |
+| `reader/cv_fields.py` | Text to a BF CV draft (the shape of BlueForce's `domain/bfCv.ts`), with `high`, `low` or `missing` per field, as `domain/aiExtraction.ts` |
+| `reader/cv_read.py` | `read` makes drafts for a list of CVs; `score` compares drafts with known answers and writes an Excel report |
+
+## Running it
+
+Python 3.11, `python -m pip install --require-hashes -r requirements.txt -r requirements-reader.txt`, and Tesseract 5
+with the English and Hindi language files.
+
+```
+python reader/cv_read.py read --manifest cvs.json --out <folder outside the repo>
+python reader/cv_read.py score <folder>/drafts.json --key answers.json --xlsx <folder>/scores.xlsx
+```
+
+`cvs.json` is `{"<worker>": ["<file>", ...]}`; `answers.json` is `{"<worker>": {"name": "...", "dateOfBirth":
+"YYYY-MM-DD", "mobile": "...", "trade": "...", "processes": [...], "aadhaarLast4": "...", "passportLast4": "..."}}`,
+leaving out what is not known.
+
+## How it is judged
+
+Each field is counted as right, right but marked unsure, wrong but marked unsure, **wrong and marked sure** (the one
+that matters most: a checker may not look), or missing. A change to the rules is kept only when wrong-and-sure does not
+rise.
+
+## First results (7 Dec 2026, totals only)
+
+40 workers' CVs, 38 of them scans or phone photos, against the answers the master list knows (219): 113 right, 49
+wrong (23 of them marked sure), 57 not found. Name 17 of 40, birth date 18 of 30, mobile 26 of 40, trade 35 of 40,
+passport ending 7 of 8, Aadhaar ending 3 of 28 (it is mostly on the ID card, not in the CV), processes 7 of 33 exactly
+(20 CVs list more than the master list, which is no perfect answer key).
+
+## Next (D149, Boss's answers of 7 Dec 2026)
+
+In this order; each phase is its own change.
+
+1. **Checked answers.** What Boss saves on BlueForce's Digitize page, with BlueForce's per-field `CheckedFields`, is
+   exported outside the repo and becomes the answer key: half to tune on, half held out (as `data/eval`). `score`
+   reads it and reports wrong-and-sure and the fields that needed no change.
+2. **A more accurate reader.** Pages turned upright (Tesseract's orientation check), small photos enlarged, adaptive
+   thresholding tried, the language chosen per page; a second open engine (RapidOCR: PaddleOCR's models through ONNX
+   Runtime, Apache 2.0 and MIT, pinned, offline); word positions kept, so a label finds its value on the same row or
+   below; each page typed (CV, Aadhaar, PAN, passport, certificate, bank, other); readers for the standard documents
+   (passport machine-readable lines with their check digits, the Aadhaar card with the Verhoeff checksum before
+   masking, PAN, WPQ, IBR and trade-test certificates); "sure" only when two documents agree or a checksum passes;
+   processes, positions and materials from the glossary's words.
+3. **BlueForce's own flags.** Server Test's Digitize page shows the reader's doubts on each field, with BlueForce's
+   amber "AI not sure / Looks right" and red "Not found" (`aiFlags.tsx`, decision 403), and drafts fill ID proof and
+   certificates too.
+4. **A master-list checker** for the onboarding team: a proven recipe that marks, in the workbook, the rows the import
+   would refuse.
+5. **A reading service** (`reader/cv_service.py`): `POST /read` gives `{bfCv, extraction}` in BlueForce's
+   `AiExtraction` shape, `POST /checked` keeps a checked answer. First for Server Test on Boss's PC; then on BlueForce's
+   server PC once its Windows is upgraded, with a hand-over note for BlueForce's developer.
+
+## From March 2027 (the new PC)
+
+1. Try a small open vision model (Apache 2.0 or MIT, at most about 7 billion parameters, D102) on the same answers; the
+   better reader stays.
+2. Only when a few hundred drafts have been checked by a person: tune with LoRA on them, offline (D25).
+3. Worker ID documents go on that PC only if the company allows it (D91 covers KGC's work data, not this). The reading
+   service itself can run on BlueForce's own server PC (D149), where the documents already are.

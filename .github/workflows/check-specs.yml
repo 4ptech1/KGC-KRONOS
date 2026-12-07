@@ -16,7 +16,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install the pinned dependencies
-        run: python -m pip install --require-hashes -r requirements.txt
+        run: python -m pip install --require-hashes -r requirements.txt -r requirements-reader.txt
+      - name: Install Tesseract, for the CV reader's scan test (D148)
+        run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr
       - name: Run the unit tests
         run: python -m unittest discover tests
       - name: Validate the specs (spec.md rules, grammar, types)
