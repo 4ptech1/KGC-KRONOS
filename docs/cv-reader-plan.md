@@ -65,17 +65,34 @@ In this order; each phase is its own change.
 
 1. **Checked answers.** What Boss saves on BlueForce's Digitize page, with BlueForce's per-field `CheckedFields`, is
    exported outside the repo and becomes the answer key: half to tune on, half held out (as `data/eval`). `score`
-   reads it and reports wrong-and-sure and the fields that needed no change.
+   reads it and reports wrong-and-sure and the fields that needed no change. **Done (7 Dec 2026):** `cv_read.py split`
+   gives each worker a half once and for all (new workers are held out), and `score --checked DIR --split ... --half`
+   scores every field of the saved BF CVs, grouped as name, birth date and gender, address, mobile, trade, ID proof,
+   skills, jobs and certificates (nationality is not scored: the form starts with it). The flags' per-field choices
+   join in phase 3. Against the master list: tune half 54 of 109 right (10 wrong and sure), held half 59 of 110 (13).
 2. **A more accurate reader.** Pages turned upright (Tesseract's orientation check), small photos enlarged, adaptive
    thresholding tried, the language chosen per page; a second open engine (RapidOCR: PaddleOCR's models through ONNX
    Runtime, Apache 2.0 and MIT, pinned, offline); word positions kept, so a label finds its value on the same row or
    below; each page typed (CV, Aadhaar, PAN, passport, certificate, bank, other); readers for the standard documents
    (passport machine-readable lines with their check digits, the Aadhaar card with the Verhoeff checksum before
    masking, PAN, WPQ, IBR and trade-test certificates); "sure" only when two documents agree or a checksum passes;
-   processes, positions and materials from the glossary's words.
+   processes, positions and materials from the glossary's words. **Done without a download (7 Dec 2026):** pages
+   turned upright (orientation check; a JPEG photo is drawn through pypdfium2, so it can be turned and enlarged with no
+   other library), small photos enlarged to 2,400 pixels, English alone on a Latin page, adaptive thresholding when a
+   reading is poor; a box for every scanned line (`beside`: a birth date on the label's row or just below); page kinds;
+   facts read before masking (Aadhaar's Verhoeff check, the passport's machine-readable lines and their check digits,
+   PAN's format; only last fours, dates, sex and names are kept); the Aadhaar card's name, birth date and gender;
+   certificates (WPQ, IBR, trade test: number and dates, always "look at it"); the worker's other documents read
+   beside the CV (`{"cv": [...], "other": [...]}` manifests), for identity fields only; name, birth date, gender and
+   ID numbers are "sure" only when two documents agree or a check digit passes. Against the master list: tune half 54
+   to 65 of 109 right, wrong and sure 10 to 3, not found 30 to 17; held half 59 to 68 of 110, wrong and sure 13 to 7,
+   not found 27 to 14 (Aadhaar ending 3 to 16 of 28). A twelve-digit run in any spacing that passes the Verhoeff check
+   is masked too. **Waiting:** RapidOCR (Boss's yes to
+   the download), and the processes rule (the master list is no answer key for it; Boss's checked CVs will be).
 3. **BlueForce's own flags.** Server Test's Digitize page shows the reader's doubts on each field, with BlueForce's
    amber "AI not sure / Looks right" and red "Not found" (`aiFlags.tsx`, decision 403), and drafts fill ID proof and
-   certificates too.
+   certificates too. **Done (7 Dec 2026)** in Server Test's patches (the BlueForce repo is unchanged): the saved record
+   keeps the reader's confidences and the checker's "Looks right" and edits (BlueForce's `CheckedFields`).
 4. **A master-list checker** for the onboarding team: a proven recipe that marks, in the workbook, the rows the import
    would refuse.
 5. **A reading service** (`reader/cv_service.py`): `POST /read` gives `{bfCv, extraction}` in BlueForce's

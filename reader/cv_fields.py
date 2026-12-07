@@ -7,6 +7,7 @@ a person types it, which beats a wrong value they may not notice.
 """
 import datetime as dt
 import re
+from collections import Counter
 
 HIGH, LOW, MISSING = "high", "low", "missing"
 SURE_ENOUGH = 75   # the OCR confidence a labelled value needs to be "high"
@@ -62,15 +63,43 @@ def sure(page, labelled=True):
     return HIGH if labelled and page["confidence"] >= SURE_ENOUGH else LOW
 
 
-def lines_of(pages):
-    """[(line, page number)], blank lines left out, runs of spaces made one."""
-    out = []
+def _entries(pages):
     for number, page in enumerate(pages):
-        for line in page["text"].split("\n"):
+        boxes = page.get("boxes") or []
+        for i, line in enumerate(page["text"].split("\n")):
             line = re.sub(r"[ \t ]+", " ", line).strip(" |\t")
             if line:
-                out.append((line, number))
-    return out
+                yield line, number, boxes[i] if i < len(boxes) else None
+
+
+def lines_of(pages):
+    """[(line, page number)], blank lines left out, runs of spaces made one."""
+    return [(line, number) for line, number, _ in _entries(pages)]
+
+
+def boxes_of(pages):
+    """Where each line of `lines_of(pages)` sits on its scan, [left, top, right, bottom], or None."""
+    return [box for _, _, box in _entries(pages)]
+
+
+def beside(lines, boxes, i):
+    """The lines a scan shows on the same row as line i, to its right, then those just below it: where a table's value
+    sits when Tesseract reads the table column by column."""
+    box, page = boxes[i] if boxes else None, lines[i][1]
+    if not box:
+        return []
+    height = max(box[3] - box[1], 1)
+    middle = (box[1] + box[3]) / 2
+    right, below = [], []
+    for j, (line, other_page) in enumerate(lines):
+        other = boxes[j]
+        if j == i or other_page != page or not other:
+            continue
+        if other[1] <= middle <= other[3] and other[0] >= box[2] - height:
+            right.append((other[0], line))
+        elif 0 <= other[1] - box[3] <= 1.6 * height and other[0] < box[2] and other[2] > box[0]:
+            below.append((other[1], line))
+    return [line for _, line in sorted(right)] + [line for _, line in sorted(below)]
 
 
 # ---- dates -----------------------------------------------------------------------------------------------------------
@@ -148,20 +177,30 @@ def find_name(lines, pages):
     return None, MISSING
 
 
-def find_birth(lines, pages):
-    label = re.compile(r"date\s*of\s*birth|\bd\.?\s?o\.?\s?b\b\.?|birth\s*date|born\s*on|जन्म\s*(?:तिथि|तारीख)", re.I)
-    last = dt.date.today().year - 15
+BIRTH_LABEL = re.compile(r"date\s*of\s*birth|\bd\.?\s?o\.?\s?b\b\.?|birth\s*date|born\s*on|जन्म\s*(?:तिथि|तारीख)", re.I)
+
+
+def _birth_in(text):
+    # OCR drops the separators of a date; beside a birth label, three groups of digits are still a date.
+    text = re.sub(r"(?<!\d)(\d{1,2})\s+(\d{1,2})\s+((?:19|20)\d\d)(?!\d)", r"\1/\2/\3", text)
+    return parse_date(text, 1950, dt.date.today().year - 15)
+
+
+def find_birth(lines, pages, boxes=None):
     for i, (line, page) in enumerate(lines):
-        m = label.search(line)
+        m = BIRTH_LABEL.search(line)
         if not m:
             continue
-        # On the label's line, or one of the two below it (a table is often read column by column). OCR drops the
-        # separators of a date; beside a birth label, three groups of digits are still a date.
+        # On the label's line, or one of the two below it (a table is often read column by column).
         for step, text in enumerate([line[m.end():]] + [after for after, _ in lines[i + 1:i + 3]]):
-            text = re.sub(r"(?<!\d)(\d{1,2})\s+(\d{1,2})\s+((?:19|20)\d\d)(?!\d)", r"\1/\2/\3", text)
-            date = parse_date(text, 1950, last)
+            date = _birth_in(text)
             if date:
                 return date, sure(pages[page], step == 0 or not re.search(r"\d", line[m.end():]))
+        # Or where the scan shows it: on the label's row to its right, or just below the label.
+        for text in beside(lines, boxes, i)[:3]:
+            date = _birth_in(text)
+            if date:
+                return date, LOW
     return None, MISSING
 
 
@@ -385,8 +424,191 @@ def find_jobs(lines, draft):
     return jobs
 
 
+# ---- the worker's other documents (D149) -----------------------------------------------------------------------------
+
+GENDER_WORDS = (("Female", r"\bfemale\b|महिला|स्त्री"), ("Male", r"\bmale\b|पुरुष"))
+
+
+def id_cards(pages):
+    """[{"name", "dateOfBirth", "gender", "page"}] read from the Aadhaar card pages: the name is the Latin line above the
+    birth date, the gender the line below it, as the card prints them."""
+    cards = []
+    for number, page in enumerate(pages):
+        if page.get("kind") != "aadhaar":
+            continue
+        rows = [re.sub(r"\s+", " ", r).strip(" |") for r in page["text"].split("\n")]
+        rows = [r for r in rows if r]
+        for i, row in enumerate(rows):
+            m = BIRTH_LABEL.search(row) or re.search(r"\byear\s*of\s*birth\b", row, re.I)
+            if not m:
+                continue
+            card = {"page": number}
+            date = _birth_in(row[m.end():]) or (_birth_in(rows[i + 1]) if i + 1 < len(rows) else None)
+            if date:
+                card["dateOfBirth"] = date
+            for above in reversed(rows[max(0, i - 3):i]):
+                if re.fullmatch(r"[A-Za-z. ]{4,40}", above) and 2 <= len(above.split()) <= 4:
+                    name = clean_name(above)
+                    if name:
+                        card["name"] = name
+                        break
+            for near in rows[i:i + 3]:
+                gender = next((g for g, words in GENDER_WORDS if re.search(words, near, re.I)), None)
+                if gender:
+                    card["gender"] = gender
+                    break
+            if len(card) > 1:
+                cards.append(card)
+            break
+    return cards
+
+
+def same_person(one, other):
+    """Two written names of one person: the same words, or the shorter (two words at least) inside the longer."""
+    a, b = (set(re.sub(r"[^a-z]+", " ", n.lower()).split()) for n in (one, other))
+    small, large = sorted((a, b), key=len)
+    return bool(small) and (a == b or (len(small) >= 2 and small <= large))
+
+
+CERT_KINDS = (("ibrs", r"\bIBR\b|indian\s+boiler\s+regulations?|boiler\s+board"),
+              ("wpqs", r"\bWPQR?\b|\bWQT\b|welder\s*(?:performance\s*)?qualification|welder\s+qualification"),
+              ("tradeTests", r"trade\s*test"))
+CERT_NUMBER = re.compile(r"(?:certificate|cert|wpq|wqt|report|registration|regd|serial|ref|test)\.?\s*(?:no|number|#)\b\.?"
+                         r"\s*[:\-–.]*\s*([A-Z0-9][A-Z0-9/\-]{2,24})", re.I)
+CERT_ISSUED = r"(?:date\s*of\s*(?:issue|test(?:ing)?|welding)|issue\s*date|test\s*date|issued\s*on|dated?)"
+CERT_EXPIRES = r"(?:valid\s*(?:till|until|up\s?to|upto)|expiry(?:\s*date)?|expires?\s*on|date\s*of\s*expiry|validity)"
+
+
+def certificates(pages):
+    """{"tradeTests": [...], "wpqs": [...], "ibrs": [...]} from the certificate pages, in BlueForce's shapes. Only what
+    the page labels is taken, and all of it is "look at it": certificates vary too much to be sure."""
+    found = {"tradeTests": [], "wpqs": [], "ibrs": []}
+    for page in pages:
+        if page.get("kind") != "certificate":
+            continue
+        text = page["text"]
+        kind = next((k for k, words in CERT_KINDS if re.search(words, text, re.I)), None)
+        if not kind:
+            continue
+        number = next((m.group(1) for m in CERT_NUMBER.finditer(text) if re.search(r"\d", m.group(1))), "")
+        if not number or "X" * 4 in number or any(c["number"] == number for c in found[kind]):
+            continue
+        cert = {"number": number, "issuedBy": ""}
+        for key, label in (("issueDate", CERT_ISSUED), ("expiryDate", CERT_EXPIRES)):
+            m = re.search(label + r"\s*[:\-–.]*\s*(.{0,30})", text, re.I)
+            date = parse_date(m.group(1), 1980) if m else None
+            if date:
+                cert[key] = date
+        if kind == "tradeTests":
+            cert["trade"] = next((t for t, p in TRADE_WORDS if re.search(p, text, re.I)), "")
+        if kind == "wpqs":
+            position = re.search(r"(?<![\w.])([1-6])\s?G(R?)(?!\w)", text, re.I)
+            cert["details"] = {
+                "wpsNumber": "", "process": next((c for c, w in PROCESS_WORDS if re.search(w, text, re.I)), ""),
+                "position": (position.group(1) + "G" + position.group(2).upper()) if position else "",
+                "mode": "Manual", "baseMetal": "", "pNumberRange": "",
+                "platePipe": "Plate" if re.search(r"\bplate\b", text, re.I) and not re.search(r"\bpipe\b", text, re.I)
+                else "Pipe",
+                "thicknessQualified": "", "backing": "", "progression": "Uphill", "currentPolarity": "",
+                "fillerSpec": "", "fillerClass": ""}
+        found[kind].append(cert)
+    return found
+
+
+def evidence(pages):
+    """What the worker's documents prove: checked numbers, passport lines, ID card details."""
+    facts = [dict(f, page=n) for n, p in enumerate(pages) for f in p.get("facts", [])]
+    return {"aadhaar": [f for f in facts if f["kind"] == "aadhaar" and f.get("checked")],
+            "passport": [f for f in facts if f["kind"] == "passport"],
+            "pan": [f for f in facts if f["kind"] == "pan" and f.get("person")],
+            "cards": id_cards(pages), "certificates": certificates(pages)}
+
+
+def cross_check(cv, draft, found):
+    """'Sure' only when two documents agree or a check digit passes (D149); otherwise 'look at it'. Fills what the CV
+    lacks from the ID documents, never sure from one document alone."""
+    personal = cv["personal"]
+    cards, passports = found["cards"], [f for f in found["passport"] if f.get("checked")]
+    names = [c["name"] for c in cards if c.get("name")] + \
+            [f"{f['given']} {f['surname']}" for f in passports if f.get("given")]
+    births = [c["dateOfBirth"] for c in cards if c.get("dateOfBirth")]
+    proven_births = [f["dateOfBirth"] for f in passports if f.get("dateOfBirth")]
+    genders = [c["gender"] for c in cards if c.get("gender")] + [f["sex"] for f in passports if f.get("sex")]
+
+    written = f"{personal.get('firstName', '')} {personal.get('lastName', '')}".strip()
+    if written:
+        agreed = any(same_person(written, n) for n in names)
+        draft.note("personal.firstName", HIGH if agreed else LOW)
+        if personal.get("lastName"):
+            draft.note("personal.lastName", HIGH if agreed else LOW)
+    elif names:
+        words = Counter(names).most_common(1)[0][0].split()
+        personal["firstName"], personal["lastName"] = " ".join(words[:-1]) or words[0], words[-1] if len(words) > 1 else ""
+        draft.note("personal.firstName", LOW)
+        draft.note("personal.lastName", LOW if personal["lastName"] else MISSING)
+
+    born = personal.get("dateOfBirth")
+    if proven_births:
+        personal["dateOfBirth"] = proven_births[0]
+        draft.note("personal.dateOfBirth", HIGH)
+    elif born:
+        draft.note("personal.dateOfBirth", HIGH if born in births else LOW)
+    elif births:
+        personal["dateOfBirth"] = Counter(births).most_common(1)[0][0]
+        draft.note("personal.dateOfBirth", LOW)
+
+    if personal.get("gender"):
+        draft.note("personal.gender", HIGH if personal["gender"] in genders else LOW)
+    elif genders:
+        personal["gender"] = Counter(genders).most_common(1)[0][0]
+        draft.note("personal.gender", HIGH if len(set(genders)) == 1 and len(genders) >= 2 else LOW)
+
+    ids = {i["type"]: i for i in cv["ids"]}
+    proven = Counter(f["last4"] for f in found["aadhaar"])
+    if proven:
+        last4, times = proven.most_common(1)[0]
+        mine = ids.get("Aadhaar")
+        # Two different checked numbers may be a relative's card in the folder: then it is only "look at it".
+        if not mine:
+            ids["Aadhaar"] = {"type": "Aadhaar", "last4": last4}
+        elif mine["last4"] not in proven:
+            mine["last4"] = last4
+        draft.note("ids.Aadhaar.last4", HIGH if len(proven) == 1 else LOW)
+    elif "Aadhaar" in ids:
+        draft.note("ids.Aadhaar.last4", LOW)
+    if passports:
+        p = passports[0]
+        mine = ids.setdefault("Passport", {"type": "Passport", "last4": p["last4"]})
+        mine["last4"] = p["last4"]
+        draft.note("ids.Passport.last4", HIGH)
+        if p.get("expiryDate"):
+            mine["expiryDate"] = p["expiryDate"]
+            draft.note("ids.Passport.expiryDate", HIGH)
+    elif "Passport" in ids:
+        draft.note("ids.Passport.last4", LOW)
+    pans = Counter(f["last4"] for f in found["pan"])
+    if pans and "PAN" not in ids:
+        ids["PAN"] = {"type": "PAN", "last4": pans.most_common(1)[0][0]}
+    if "PAN" in ids:
+        draft.note("ids.PAN.last4", HIGH if pans.get(ids["PAN"]["last4"], 0) >= 2 else LOW)
+    cv["ids"] = list(ids.values())
+
+    for kind, certs in found["certificates"].items():
+        cv[kind] = certs
+        for n, cert in enumerate(certs):
+            for key in ("number", "issueDate", "expiryDate", "trade"):
+                if cert.get(key):
+                    draft.note(f"{kind}.{n}.{key}", LOW)
+            for key, value in cert.get("details", {}).items():
+                if value and key in ("process", "position"):
+                    draft.note(f"{kind}.{n}.details.{key}", LOW)
+
+
 def extract(pages):
-    """{"bfCv", "mobile", "fields", "unreadable"} from [{"text", "source", "confidence"}]."""
+    """{"bfCv", "mobile", "fields", "unreadable"} from [{"text", "source", "confidence", ...}]. Pages with
+    "fromCv": False come from the worker's other documents: they are only used to check and fill the identity fields."""
+    found = evidence(pages)
+    pages = [p for p in pages if p.get("fromCv", True)] or pages
     letters = sum(len(re.findall(r"\w", p["text"])) for p in pages)
     scanned = [p["confidence"] for p in pages if p["source"] == "ocr"]
     unreadable = letters < 150 or (len(scanned) == len(pages) and sum(scanned) / max(len(scanned), 1) < 35)
@@ -397,7 +619,7 @@ def extract(pages):
           "ibrs": [], "notInCv": []}
     if unreadable:
         return {"bfCv": cv, "mobile": "", "fields": {}, "unreadable": True}
-    lines = lines_of(pages)
+    lines, boxes = lines_of(pages), boxes_of(pages)
     personal = cv["personal"]
 
     name, confidence = find_name(lines, pages)
@@ -407,7 +629,7 @@ def extract(pages):
         personal["lastName"] = words[-1] if len(words) > 1 else ""
     draft.note("personal.firstName", confidence)
     draft.note("personal.lastName", confidence if personal["lastName"] else MISSING)
-    born, confidence = find_birth(lines, pages)
+    born, confidence = find_birth(lines, pages, boxes)
     if born:
         personal["dateOfBirth"] = born
     draft.note("personal.dateOfBirth", confidence)
@@ -425,4 +647,5 @@ def extract(pages):
     draft.note("mobile", confidence)
     cv["skills"] = find_skills(pages, trade, draft)
     cv["experience"]["jobs"] = find_jobs(lines, draft)
+    cross_check(cv, draft, found)
     return {"bfCv": cv, "mobile": mobile or "", "fields": draft.fields, "unreadable": False}

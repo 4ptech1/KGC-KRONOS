@@ -166,8 +166,9 @@ packaging/           kronos.spec: the PyInstaller spec for KRONOS.exe (D79); the
                      three servers, licences/), offline_pins.json (the downloads, by SHA-256) and web/; its CI is
                      build-offline.yml, its test tools are in offline_test/
 web/                 KRONOS Offline's page: index.html, styles.css, app.js, worker.js (Pyodide), logo.svg (D86)
-reader/              the CV reader (D148): cv_text.py (PDF, photo, Word to masked text; Tesseract), cv_fields.py (text to
-                     BlueForce's CV form with a confidence per field), cv_read.py (the command line: read and score);
+reader/              the CV reader (D148, D149): cv_text.py (PDF, photo, Word to masked text, page kinds and checked facts;
+                     Tesseract), cv_fields.py (text to BlueForce's CV form with a confidence per field, checked across the
+                     worker's documents), cv_read.py (the command line: read, split into halves, score);
                      its one extra dependency is in requirements-reader.txt
 train/               code only, no model loaded or downloaded (D124): prompts.py, make_dataset.py (the chat dataset from data/verified
                      and `vclc datagen`, into the git-ignored dist/train), grammar_gbnf.py + vcl.gbnf (VCL's grammar for llama.cpp, D127),
@@ -495,7 +496,10 @@ Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
    letter, the graphics card, IT's answers and backup.
 
 9. **The CV reader** (Boss, 7 Dec 2026; `docs/cv-reader-plan.md`, D148): `python reader/cv_read.py read ...` turns CVs
-   into drafts of BlueForce's CV form on Boss's home PC, offline; `score` measures them against known answers. Next in
+   into drafts of BlueForce's CV form on Boss's home PC, offline; `score` measures them against known answers. D149
+   phases 1 to 3 are done (7 Dec 2026): checked answers from Server Test's Digitize page and fixed halves, the reader
+   checking the CV against the worker's ID documents, and BlueForce's own flags on Digitize; RapidOCR waits for Boss's
+   yes to the download; phase 4 (a master-list checker) and 5 (a reading service) follow. Next in
    March 2027: try a small open vision model on the same answers, and keep the better reader; tune only once a few
    hundred checked CVs exist.
 
