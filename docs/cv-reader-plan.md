@@ -31,11 +31,13 @@ of each field, and a person checks it.
 | `reader/cv_text.py` | A PDF, photo, Word or text file to page text with a reading confidence; masks identity numbers |
 | `reader/cv_fields.py` | Text to a BF CV draft (the shape of BlueForce's `domain/bfCv.ts`), with `high`, `low` or `missing` per field, as `domain/aiExtraction.ts` |
 | `reader/cv_read.py` | `read` makes drafts for a list of CVs; `score` compares drafts with known answers and writes an Excel report |
+| `reader/ocr_rapid.py` | The optional second engine, RapidOCR (D150): `read --second auto/on/off` |
 
 ## Running it
 
 Python 3.11, `python -m pip install --require-hashes -r requirements.txt -r requirements-reader.txt`, and Tesseract 5
-with the English and Hindi language files.
+with the English and Hindi language files. Optional, the second engine: `python -m pip install --require-hashes
+--no-deps -r requirements-reader-ocr2.txt` (93.5 MB; `read` uses it when installed).
 
 ```
 python reader/cv_read.py read --manifest cvs.json --out <folder outside the repo>
@@ -87,8 +89,14 @@ In this order; each phase is its own change.
    ID numbers are "sure" only when two documents agree or a check digit passes. Against the master list: tune half 54
    to 65 of 109 right, wrong and sure 10 to 3, not found 30 to 17; held half 59 to 68 of 110, wrong and sure 13 to 7,
    not found 27 to 14 (Aadhaar ending 3 to 16 of 28). A twelve-digit run in any spacing that passes the Verhoeff check
-   is masked too. **Waiting:** RapidOCR (Boss's yes to
-   the download), and the processes rule (the master list is no answer key for it; Boss's checked CVs will be).
+   is masked too. **RapidOCR, done (7 Dec 2026, D150):** after Boss's yes, 14 wheels pinned in
+   `requirements-reader-ocr2.txt`; `reader/ocr_rapid.py` reads the same upright pictures; Tesseract's draft stands and
+   RapidOCR's fills only what it left empty, never as sure (`cv_fields.combine`); a check digit either engine read
+   counts for both. On this PC ONNX Runtime needs a newer C++ runtime than Windows has, so the newer msvcp140.dll inside
+   the pinned wheels is loaded first (tried in a separate process before, since a wrong runtime crashes). Against the
+   master list: tune half 65 to 70 of 109 right, wrong and sure 3 to 3, not found 17 to 11; held half 68 to 71 of 110,
+   7 to 7, 14 to 11 (Aadhaar ending 16 to 22 of 28). RapidOCR first was worse (wrong and sure 10 and 16). About 7
+   seconds a page. **Waiting:** the processes rule (the master list is no answer key for it; Boss's checked CVs will be).
 3. **BlueForce's own flags.** Server Test's Digitize page shows the reader's doubts on each field, with BlueForce's
    amber "AI not sure / Looks right" and red "Not found" (`aiFlags.tsx`, decision 403), and drafts fill ID proof and
    certificates too. **Done (7 Dec 2026)** in Server Test's patches (the BlueForce repo is unchanged): the saved record

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "reader"))
 import cv_fields
 import cv_read
 import cv_text
+import ocr_rapid
 
 try:
     import pypdfium2
@@ -349,6 +350,67 @@ class Files(unittest.TestCase):
             path.write_bytes(scanned_pdf(text_pdf(CV.strip().split("\n")), rotation=90))
             read = cv_text.read_file(path, cv_text.find_tesseract(), "eng+hin")
         self.assertEqual((read["pages"][0]["turned"], read["pages"][0]["script"]), (270, "Latin"))
+        self.assertEqual(cv_fields.extract(read["pages"])["mobile"], "9000012345")
+
+
+class SecondEngine(unittest.TestCase):
+    """RapidOCR beside Tesseract (D149): it fills only what the first reading left empty, never as sure."""
+
+    def test_it_fills_only_what_the_first_left_empty_and_never_as_sure(self):
+        read = cv_fields.extract(pages(CV))
+        first, second = json.loads(json.dumps(read)), json.loads(json.dumps(read))
+        first["mobile"], first["fields"]["mobile"] = "", cv_fields.MISSING
+        del first["bfCv"]["personal"]["dateOfBirth"]
+        first["fields"]["personal.dateOfBirth"] = cv_fields.MISSING
+        second["fields"]["mobile"] = cv_fields.HIGH
+        second["bfCv"]["personal"]["dateOfBirth"] = "1991-03-06"
+        second["bfCv"]["trade"] = "Made Up Trade"
+        merged = cv_fields.combine(first, second)
+        self.assertEqual((merged["mobile"], merged["fields"]["mobile"]), ("9000012345", cv_fields.LOW))
+        self.assertEqual(merged["bfCv"]["personal"]["dateOfBirth"], "1991-03-06")
+        self.assertEqual(merged["fields"]["personal.dateOfBirth"], cv_fields.LOW)
+        self.assertEqual(merged["bfCv"]["trade"], read["bfCv"]["trade"])
+        self.assertEqual(merged["fields"]["trade"], read["fields"]["trade"])
+        self.assertEqual(first["mobile"], "")   # the first reading itself is unchanged
+
+    def test_an_unreadable_first_reading_gives_way_unsure(self):
+        unreadable = {"bfCv": None, "mobile": "", "fields": {}, "unreadable": True}
+        merged = cv_fields.combine(unreadable, cv_fields.extract(pages(CV)))
+        self.assertFalse(merged["unreadable"])
+        self.assertEqual(merged["mobile"], "9000012345")
+        self.assertNotIn(cv_fields.HIGH, merged["fields"].values())
+        self.assertEqual(cv_fields.combine(cv_fields.extract(pages(CV)), unreadable), cv_fields.extract(pages(CV)))
+
+    def test_pieces_on_one_row_make_one_line(self):
+        def piece(left, top, right, bottom, text, score=0.9):
+            return [[[left, top], [right, top], [right, bottom], [left, bottom]], text, score]
+
+        text, confidence, boxes = ocr_rapid._rows([
+            piece(140, 12, 260, 30, "05/03/1991"), piece(10, 10, 100, 30, "Date of Birth"),
+            piece(10, 50, 90, 70, "Mobile"), piece(900, 52, 1000, 70, "Far column")])
+        self.assertEqual(text.split("\n"), ["Date of Birth 05/03/1991", "Mobile", "Far column"])
+        self.assertEqual(len(boxes), 3)
+        self.assertEqual(boxes[0], [10, 10, 260, 30])
+        self.assertEqual(confidence, 90)
+
+    def test_a_check_digit_either_engine_read_is_kept_by_both(self):
+        tesseract, rapid = [document(ID_CARD.replace("2345 6789 0124", "2345 6789 O124"))], [document(ID_CARD)]
+        self.assertEqual(tesseract[0]["facts"], [])
+        cv_read._share_facts(tesseract, rapid)
+        self.assertEqual([f["last4"] for f in tesseract[0]["facts"]], ["0124"])
+
+    @unittest.skipUnless(pypdfium2 and cv_text.find_tesseract(), "pypdfium2 or Tesseract is not installed")
+    def test_rapidocr_reads_a_scan_and_masks_it(self):
+        if not ocr_rapid.engine():
+            self.skipTest(f"RapidOCR is not used here: {ocr_rapid.why_not()}")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scan.pdf"
+            path.write_bytes(scanned_pdf(text_pdf(CV.strip().split("\n")), rotation=90))
+            read = cv_text.read_file(path, cv_text.find_tesseract(), "eng", rapid=ocr_rapid.read)
+        page = read["pages"][0]
+        self.assertEqual(page["turned"], 270)
+        self.assertNotIn("2345 6789 0123", page["text"])
+        self.assertEqual(len(page["boxes"]), page["text"].count("\n") + 1)
         self.assertEqual(cv_fields.extract(read["pages"])["mobile"], "9000012345")
 
 

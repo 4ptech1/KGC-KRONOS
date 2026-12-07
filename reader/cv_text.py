@@ -284,9 +284,10 @@ def ocr_image(path, exe, lang, script=None):
     return best
 
 
-def ocr_many(renders, exe, lang, work):
+def ocr_many(renders, exe, lang, work, rapid=None):
     """Reads pictures drawn by `render(rotation)` (pypdfium2 bitmaps): each drawn once, checked for orientation,
-    drawn again upright if needed, then read. pdfium is not thread-safe, so only Tesseract runs in parallel.
+    drawn again upright if needed, then read by Tesseract, or by `rapid(picture)` (the second engine, ocr_rapid.read)
+    when given. pdfium is not thread-safe, so only Tesseract runs in parallel.
     Returns [{"text", "confidence", "boxes", "turned", "script"}]."""
     pictures = []
     for n, render in enumerate(renders):
@@ -298,8 +299,11 @@ def ocr_many(renders, exe, lang, work):
     for render, picture, (turned, _) in zip(renders, pictures, turns):
         if turned:
             _save_pgm(render(turned), picture)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        reads = list(pool.map(lambda pt: ocr_image(pt[0], exe, lang, pt[1][1]), zip(pictures, turns)))
+    if rapid:   # ONNX Runtime uses every core by itself
+        reads = [rapid(picture) for picture in pictures]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            reads = list(pool.map(lambda pt: ocr_image(pt[0], exe, lang, pt[1][1]), zip(pictures, turns)))
     for picture in pictures:
         picture.unlink()
     return [{"text": text, "confidence": confidence, "boxes": boxes, "turned": turned, "script": script}
@@ -334,7 +338,7 @@ def _save_pgm(bitmap, path):
             f.write(raw[y * stride:y * stride + width])
 
 
-def _pdf_pages(path, exe, lang, max_pages, work):
+def _pdf_pages(path, exe, lang, max_pages, work, rapid=None):
     try:
         import pypdfium2 as pdfium
     except ImportError:
@@ -365,7 +369,7 @@ def _pdf_pages(path, exe, lang, max_pages, work):
         if scans:
             if not exe:
                 raise ReadError("a scanned PDF needs Tesseract, which was not found")
-            for (number, _), read in zip(scans, ocr_many([draw for _, draw in scans], exe, lang, work)):
+            for (number, _), read in zip(scans, ocr_many([draw for _, draw in scans], exe, lang, work, rapid)):
                 pages[number].update(source="ocr", **read)
     finally:
         for page in opened:
@@ -414,7 +418,7 @@ def _docx_text(path):
     return "\n".join(line for line in lines if line)
 
 
-def _photo(path, exe, lang, work):
+def _photo(path, exe, lang, work, rapid=None):
     if not exe:
         raise ReadError("a photo needs Tesseract, which was not found")
     if path.suffix.lower() in (".jpg", ".jpeg"):
@@ -429,17 +433,18 @@ def _photo(path, exe, lang, work):
                 document = None
             if document:
                 try:
-                    return {"source": "ocr", **ocr_many([draw], exe, lang, work)[0]}
+                    return {"source": "ocr", **ocr_many([draw], exe, lang, work, rapid)[0]}
                 finally:
                     document.close()
     turned, script = orientation(path, exe)
-    text, confidence, boxes = ocr_image(path, exe, lang, script)
+    text, confidence, boxes = rapid(path) if rapid else ocr_image(path, exe, lang, script)
     return {"text": text, "source": "ocr", "confidence": confidence, "boxes": boxes if not turned else None,
             "turned": 0, "script": script}
 
 
-def read_file(path, exe=None, lang="eng", max_pages=MAX_PAGES):
+def read_file(path, exe=None, lang="eng", max_pages=MAX_PAGES, rapid=None):
     """{"pages": [{"text", "source", "confidence", "kind", "facts", ...}], "pageCount": n}, the text masked.
+    `rapid` (ocr_rapid.read) reads the scans and photos instead of Tesseract, which still turns them upright.
     Raises ReadError."""
     path = Path(path)
     kind = path.suffix.lower()
@@ -452,9 +457,9 @@ def read_file(path, exe=None, lang="eng", max_pages=MAX_PAGES):
             pages, count = [{"text": path.read_text(encoding="utf-8", errors="replace"), "source": "text",
                              "confidence": 100}], 1
         elif kind == ".pdf":
-            pages, count = _pdf_pages(path, exe, lang, max_pages, work)
+            pages, count = _pdf_pages(path, exe, lang, max_pages, work, rapid)
         else:
-            pages, count = [_photo(path, exe, lang, work)], 1
+            pages, count = [_photo(path, exe, lang, work, rapid)], 1
     for page in pages:
         page["facts"] = facts_of(page["text"])
         page["text"] = mask(page["text"])

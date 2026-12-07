@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cv_fields  # noqa: E402
 import cv_text  # noqa: E402
+import ocr_rapid  # noqa: E402
 
 REPO = HERE.parent
 ENGINE = "KRONOS CV reader"
@@ -41,38 +42,62 @@ def outside_repo(path):
     return path
 
 
-def cached_text(path, cache, exe, lang, max_pages):
+def cached_text(path, cache, exe, lang, max_pages, rapid=False):
+    """The file's masked text, read once and kept in `cache`; `rapid`: as RapidOCR reads it, kept apart."""
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    kept = cache / f"{digest}.json"
-    settings = [CACHE_VERSION, lang, max_pages]
+    if rapid:
+        kept, settings = cache / f"{digest}.rapid.json", [CACHE_VERSION, "rapid", ocr_rapid.VERSION, max_pages]
+    else:
+        kept, settings = cache / f"{digest}.json", [CACHE_VERSION, lang, max_pages]
     if kept.exists():
         data = json.loads(kept.read_text(encoding="utf-8"))
         if data.get("settings") == settings:
             return data
-    data = {"settings": settings, **cv_text.read_file(path, exe, lang, max_pages)}
+    data = {"settings": settings,
+            **cv_text.read_file(path, exe, lang, max_pages, rapid=ocr_rapid.read if rapid else None)}
     kept.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data
 
 
-def read_one(files, cache, exe, lang, max_pages):
+def _share_facts(pages, others):
+    """Both engines' readings of a page keep every checked fact either one found: a check digit that passes is
+    proof whichever engine read it."""
+    for page, other in zip(pages, others):
+        seen = {(f["kind"], f["last4"]) for f in page["facts"]}
+        page["facts"] = page["facts"] + [f for f in other["facts"] if (f["kind"], f["last4"]) not in seen]
+
+
+def read_one(files, cache, exe, lang, max_pages, rapid=False, first="tesseract"):
     """One draft from a worker's files, and the problems met. `files` is a list of CV files, or
-    {"cv": [...], "other": [...]}: the other documents (ID cards, certificates) check and fill the identity fields."""
+    {"cv": [...], "other": [...]}: the other documents (ID cards, certificates) check and fill the identity fields.
+    `rapid`: RapidOCR reads the scans too, and fills what the `first` engine's draft left empty (cv_fields.combine)."""
     if isinstance(files, dict):
         files = [(f, True) for f in files.get("cv", [])] + [(f, False) for f in files.get("other", [])]
     else:
         files = [(f, True) for f in files]
-    pages, problems, count = [], [], 0
+    pages, seconds, problems, count = [], [], [], 0
     for file, from_cv in files:
         try:
             data = cached_text(Path(file), cache, exe, lang, max_pages)
+            second = cached_text(Path(file), cache, exe, lang, max_pages, rapid=True) if rapid else None
         except (cv_text.ReadError, OSError) as error:
             problems.append(f"{Path(file).name}: {error}")
             continue
         pages += [dict(page, fromCv=from_cv) for page in data["pages"]]
+        if second and data["pages"] and len(second["pages"]) == len(data["pages"]):
+            _share_facts(pages[-len(data["pages"]):], second["pages"])
+            seconds += [dict(page, fromCv=from_cv) for page in second["pages"]]
+            _share_facts(seconds[-len(data["pages"]):], data["pages"])
+        else:
+            seconds += [dict(page, fromCv=from_cv) for page in data["pages"]]
         count += data["pageCount"]
     files = [f for f, _ in files]
     result = cv_fields.extract(pages) if pages else {"bfCv": None, "mobile": "", "fields": {}, "unreadable": True}
+    if rapid and pages:
+        other = cv_fields.extract(seconds)
+        result = cv_fields.combine(*((result, other) if first == "tesseract" else (other, result)))
     extraction = {"at": dt.datetime.now().isoformat(timespec="seconds"), "engine": ENGINE, "pagesRead": len(pages),
+                  "ocr": ["Tesseract", "RapidOCR"] if rapid else ["Tesseract"],
                   "fields": result["fields"], **({"unreadable": True} if result["unreadable"] else {})}
     return {"bfCv": result["bfCv"], "mobile": result["mobile"], "extraction": extraction,
             "files": [Path(f).name for f in files], "pageCount": count, "problems": problems}
@@ -102,10 +127,16 @@ def read(args):
         lang = "+".join(part for part in lang.split("+") if part in have) or "eng"
     else:
         print("Tesseract was not found: scans and photos can't be read.")
+    rapid = False
+    if args.second != "off" and exe:   # before any PDF is opened, so the C++ runtime can still be chosen
+        rapid = ocr_rapid.engine() is not None
+        print("RapidOCR reads the scans too." if rapid else f"RapidOCR is not used: {ocr_rapid.why_not()}.")
+        if not rapid and args.second == "on":
+            return 1
     manifest = manifest_of(args)
     drafts, failed = {}, 0
     for n, (key, files) in enumerate(manifest.items(), start=1):
-        drafts[key] = read_one(files, cache, exe, lang, args.max_pages)
+        drafts[key] = read_one(files, cache, exe, lang, args.max_pages, rapid, args.first)
         failed += len(drafts[key]["problems"])
         print(f"{n}/{len(manifest)}: {drafts[key]['extraction']['pagesRead']} pages"
               + (", unreadable" if drafts[key]["extraction"].get("unreadable") else "")
@@ -380,6 +411,10 @@ def main(argv=None):
     r.add_argument("--out", required=True)
     r.add_argument("--lang", default="eng+hin")
     r.add_argument("--max-pages", type=int, default=cv_text.MAX_PAGES)
+    r.add_argument("--second", choices=("auto", "on", "off"), default="auto",
+                   help="RapidOCR beside Tesseract: when installed (auto), required (on) or never (off)")
+    r.add_argument("--first", choices=("tesseract", "rapid"), default="tesseract",
+                   help="the engine whose draft stands; the other fills what it left empty")
     s = sub.add_parser("score")
     s.add_argument("drafts")
     s.add_argument("--key")

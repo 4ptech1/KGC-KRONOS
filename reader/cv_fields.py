@@ -5,6 +5,7 @@ The draft has the shape of BlueForce's `domain/bfCv.ts`, and every field says ho
 "high" when the CV labels it and the text was read well; anything guessed is "low". When in doubt it stays empty:
 a person types it, which beats a wrong value they may not notice.
 """
+import copy
 import datetime as dt
 import re
 from collections import Counter
@@ -649,3 +650,53 @@ def extract(pages):
     cv["experience"]["jobs"] = find_jobs(lines, draft)
     cross_check(cv, draft, found)
     return {"bfCv": cv, "mobile": mobile or "", "fields": draft.fields, "unreadable": False}
+
+
+def combine(first, second):
+    """One draft from two OCR engines' readings of the same pages (D149). `first` stands; what it left empty is taken
+    from `second`, and never as sure: two engines reading the same page are not two documents agreeing."""
+    if not second or second.get("unreadable"):
+        return first
+    if first.get("unreadable"):
+        return dict(second, fields={p: LOW if c == HIGH else c for p, c in second["fields"].items()})
+    cv, fields, mobile = copy.deepcopy(first["bfCv"]), dict(first["fields"]), first["mobile"]
+    other, theirs = second["bfCv"], second["fields"]
+
+    def take(*prefixes):
+        for path, confidence in theirs.items():
+            if any(path == p or path.startswith(p + ".") for p in prefixes):
+                fields[path] = LOW if confidence == HIGH else confidence
+
+    mine, its = cv["personal"], other["personal"]
+    if not mine.get("firstName") and its.get("firstName"):
+        mine["firstName"], mine["lastName"] = its["firstName"], its.get("lastName", "")
+        take("personal.firstName", "personal.lastName")
+    for key in ("dateOfBirth", "gender"):
+        if not mine.get(key) and its.get(key):
+            mine[key] = its[key]
+            take(f"personal.{key}")
+    if not any(mine["permanentAddress"].values()) and any(its["permanentAddress"].values()):
+        mine["permanentAddress"] = dict(its["permanentAddress"])
+        take("personal.permanentAddress")
+    have = {i["type"] for i in cv["ids"]}
+    for found in other["ids"]:
+        if found["type"] not in have:
+            cv["ids"].append(dict(found))
+            take(f"ids.{found['type']}")
+    if not cv.get("trade") and other.get("trade"):
+        cv["trade"] = other["trade"]
+        take("trade")
+    if not mobile and second["mobile"]:
+        mobile = second["mobile"]
+        take("mobile")
+    if not any(cv["skills"].values()) and any(other["skills"].values()):
+        cv["skills"] = copy.deepcopy(other["skills"])
+        take("skills")
+    if not cv["experience"]["jobs"] and other["experience"]["jobs"]:
+        cv["experience"]["jobs"] = copy.deepcopy(other["experience"]["jobs"])
+        take("experience.jobs")
+    for kind in ("tradeTests", "wpqs", "ibrs"):
+        if not cv[kind] and other[kind]:
+            cv[kind] = copy.deepcopy(other[kind])
+            take(kind)
+    return {**first, "bfCv": cv, "mobile": mobile, "fields": fields}
