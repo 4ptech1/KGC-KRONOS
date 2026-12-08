@@ -107,7 +107,11 @@ In this order; each phase is its own change.
    rows noted in 14 seconds, the same 37 refusal reasons as the converter and one more (a date typed with two dots).
 5. **A reading service** (`reader/cv_service.py`): `POST /read` gives `{bfCv, extraction}` in BlueForce's
    `AiExtraction` shape, `POST /checked` keeps a checked answer. First for Server Test on Boss's PC; then on BlueForce's
-   server PC once its Windows is upgraded, with a hand-over note for BlueForce's developer.
+   server PC once its Windows is upgraded, with a hand-over note for BlueForce's developer. **Done (8 Dec 2026, D153):**
+   the service listens on 127.0.0.1 only and reads files under its `--root` folders or sent as base64; the BF taskbar
+   app starts it with Server Test, whose Digitize page reads the worker's folder through it when the page opens (35 of
+   35 pages, the same flags as the batch, 0 errors) and sends the checked CV on "Mark work-ready". The hand-over note is
+   `docs/cv-reader-service.md`.
 
 ## From March 2027 (the new PC)
 
