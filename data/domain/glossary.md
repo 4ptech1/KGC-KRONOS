@@ -11,12 +11,19 @@ How to read a row: **Term**, the word KRONOS files it under; **Means**, a plain 
 people write it, separated by `;` (single words are matched by the recipe finder, phrases help people and the model);
 **Area**: welding, vessel, NDE, quality, estimation or shop.
 
+The four rows `gtaw`, `smaw`, `gmaw` and `fcaw`, and the trade rows, are also how BlueForce on Boss's PC understands a
+search or an inquiry email ("TIG welder", "खलासी"); what BlueForce stores stays the one code per process.
+
 | Term | Means | Also written as | Area |
 | --- | --- | --- | --- |
 | WPS | Welding Procedure Specification: the written instructions for making one kind of weld | weld procedure; welding procedure specification | welding |
 | PQR | Procedure Qualification Record: the test weld and its results that qualify a WPS | WPQR; procedure qualification record; procedure test | welding |
 | WPQ | Welder Performance Qualification: proof that one welder can weld to a WPS | welder qualification test; WQT; welder test | welding |
-| process | the welding process, by name or ISO number | GTAW; TIG; 141; SMAW; MMA; 111; SAW; 121; GMAW; MIG; MAG; FCAW | welding |
+| process | the welding process, by name or ISO number | SAW; 121; welding process | welding |
+| gtaw | gas tungsten arc welding, with a tungsten electrode and argon | TIG; 141; TIG welding; argon welding; टिग; आर्गन | welding |
+| smaw | shielded metal arc welding, with a coated stick electrode | MMA; MMAW; 111; stick welding; arc welding; आर्क | welding |
+| gmaw | gas metal arc welding, with a fed wire and a gas | MIG; MAG; 135; MIG welding; CO2 welding; मिग | welding |
+| fcaw | flux cored arc welding, with a fed wire holding flux | 136; flux cored; flux core welding | welding |
 | run | one pass of weld metal laid along the joint | pass; bead; layer; root run; fill run; cap run | welding |
 | root | the first run at the bottom of the joint | root pass; root run | welding |
 | cap | the last runs on the surface of the weld | capping; cover pass; final run | welding |
