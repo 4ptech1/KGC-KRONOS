@@ -169,7 +169,8 @@ web/                 KRONOS Offline's page: index.html, styles.css, app.js, work
 reader/              the CV reader (D149, D150): cv_text.py (PDF, photo, Word to masked text, page kinds and checked facts;
                      Tesseract), cv_fields.py (text to BlueForce's CV form with a confidence per field, checked across the
                      worker's documents), cv_read.py (the command line: read, split into halves, score),
-                     ocr_rapid.py (the optional second engine, RapidOCR, D151);
+                     ocr_rapid.py (the optional second engine, RapidOCR, D151), cv_service.py (the reader as a service
+                     on 127.0.0.1 for BlueForce, D153, `docs/cv-reader-service.md`);
                      its dependencies are in requirements-reader.txt and, optional, requirements-reader-ocr2.txt
 train/               code only, no model loaded or downloaded (D124): prompts.py, make_dataset.py (the chat dataset from data/verified
                      and `vclc datagen`, into the git-ignored dist/train), grammar_gbnf.py + vcl.gbnf (VCL's grammar for llama.cpp, D127),
@@ -506,7 +507,9 @@ Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
    checking the CV against the worker's ID documents, and BlueForce's own flags on Digitize; RapidOCR reads beside
    Tesseract and fills what it missed, never as sure (D151: tune half 70 of 109 right, held 71 of 110, wrong and sure
    unchanged); phase 4 is done too (D152: the master-list checker, `data/verified/c185`, and the trade and BlueForce
-   words in the glossary); phase 5 (a reading service) follows. Next in
+   words in the glossary); phase 5 is done (D153: `reader/cv_service.py` reads a worker's files over HTTP on
+   127.0.0.1 and keeps checked answers; Server Test's Digitize page reads through it on Boss's PC; the hand-over note
+   for BlueForce's developer is `docs/cv-reader-service.md`). Next in
    March 2027: try a small open vision model on the same answers, and keep the better reader; tune only once a few
    hundred checked CVs exist.
 

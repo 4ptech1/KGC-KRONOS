@@ -116,23 +116,29 @@ def manifest_of(args):
             if p.is_file() and p.suffix.lower() in cv_text.SUPPORTED}
 
 
-def read(args):
-    out = outside_repo(args.out)
-    cache = out / "text"
-    cache.mkdir(parents=True, exist_ok=True)
+def engines(lang="eng+hin", second="auto"):
+    """(Tesseract's path or None, the languages of `lang` it has, whether RapidOCR reads too). Call it before any PDF is
+    opened, so RapidOCR's C++ runtime can still be chosen (ocr_rapid)."""
     exe = cv_text.find_tesseract()
-    lang = args.lang
     if exe:
         have = cv_text.tesseract_languages(exe)
         lang = "+".join(part for part in lang.split("+") if part in have) or "eng"
     else:
         print("Tesseract was not found: scans and photos can't be read.")
     rapid = False
-    if args.second != "off" and exe:   # before any PDF is opened, so the C++ runtime can still be chosen
+    if second != "off" and exe:
         rapid = ocr_rapid.engine() is not None
         print("RapidOCR reads the scans too." if rapid else f"RapidOCR is not used: {ocr_rapid.why_not()}.")
-        if not rapid and args.second == "on":
-            return 1
+    return exe, lang, rapid
+
+
+def read(args):
+    out = outside_repo(args.out)
+    cache = out / "text"
+    cache.mkdir(parents=True, exist_ok=True)
+    exe, lang, rapid = engines(args.lang, args.second)
+    if exe and args.second == "on" and not rapid:
+        return 1
     manifest = manifest_of(args)
     drafts, failed = {}, 0
     for n, (key, files) in enumerate(manifest.items(), start=1):

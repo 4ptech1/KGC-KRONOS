@@ -514,5 +514,149 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(self.run_main("read", bad, "--out", Path(folder) / "out"), 1)
 
 
+class Service(unittest.TestCase):
+    """reader/cv_service.py (D153): the reader over HTTP on 127.0.0.1, as BlueForce calls it."""
+
+    ORIGIN = "http://localhost:5182"
+
+    def setUp(self):
+        import cv_service
+        self.cv_service = cv_service
+        self.folder = Path(tempfile.mkdtemp())
+        self.root = self.folder / "files"
+        (self.root / "w1").mkdir(parents=True)
+        (self.root / "w1" / "cv.txt").write_text(CV, encoding="utf-8")
+        (self.folder / "outside.txt").write_text(CV, encoding="utf-8")
+        self.token = None
+        self.start()
+
+    def start(self, token=None):
+        import threading
+        self.reader = self.cv_service.Reader(self.folder / "data", [self.root])
+        self.server = self.cv_service.serve(self.reader, 0, [self.ORIGIN], token, log=False)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        import shutil
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def call(self, method, path, body=None, headers=None, raw=None):
+        """(status, the JSON answer, the answer's headers)."""
+        import http.client
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        data = raw if raw is not None else None if body is None else json.dumps(body).encode()
+        sent = {"Content-Type": "application/json"} if data is not None else {}
+        connection.request(method, path, body=data, headers={**sent, **(headers or {})})
+        answer = connection.getresponse()
+        text = answer.read()
+        connection.close()
+        return answer.status, (json.loads(text) if text else None), dict(answer.getheaders())
+
+    def test_health(self):
+        status, answer, _ = self.call("GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertEqual((answer["ok"], answer["api"], answer["engine"]), (True, 1, "KRONOS CV reader"))
+
+    def test_read_a_file_by_path_gives_blueforce_s_shape(self):
+        status, answer, _ = self.call("POST", "/read", {"worker": "w1", "files": [{"path": "w1/cv.txt"}]})
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(answer["worker"], "w1")
+        self.assertEqual(answer["mobile"], "9000012345")
+        self.assertEqual(answer["files"], ["cv.txt"])
+        extraction = answer["extraction"]
+        self.assertEqual(extraction["engine"], "KRONOS CV reader")
+        self.assertEqual(extraction["pagesRead"], 1)
+        self.assertLessEqual(set(extraction["fields"].values()), {"high", "low", "missing"})
+        self.assertEqual(extraction["fields"]["mobile"], "high")
+        self.assertIn("ids.Aadhaar.last4", extraction["fields"])
+        self.assertNotIn("unreadable", extraction)
+        self.assertEqual({i["type"]: i["last4"] for i in answer["bfCv"]["ids"]}.get("Aadhaar"), "0123")
+        self.assertNotIn("2345 6789 0123", json.dumps(answer))
+        kept = "".join(p.read_text(encoding="utf-8") for p in (self.folder / "data" / "text").iterdir())
+        self.assertIn("XXXX XXXX 0123", kept)
+        self.assertNotIn("2345 6789 0123", kept)
+
+    def test_a_sent_file_is_read_then_deleted(self):
+        data = base64_of(CV)
+        status, answer, _ = self.call("POST", "/read", {"files": [{"name": "Resume.TXT", "data": data, "kind": "cv"}]})
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(answer["files"], ["Resume.TXT"])
+        self.assertEqual(answer["mobile"], "9000012345")
+        self.assertEqual(list((self.folder / "data" / "uploads").iterdir()), [])
+
+    def test_only_files_under_a_root(self):
+        for path in ("../outside.txt", str(self.folder / "outside.txt")):
+            status, answer, _ = self.call("POST", "/read", {"files": [{"path": path}]})
+            self.assertEqual(status, 403, answer)
+        status, _, _ = self.call("POST", "/read", {"files": [{"path": "w1/none.txt"}]})
+        self.assertEqual(status, 404)
+        status, _, _ = self.call("POST", "/read", {"files": [{"name": "run.exe", "data": base64_of("x")}]})
+        self.assertEqual(status, 415)
+        self.assertEqual(list((self.folder / "data" / "uploads").iterdir()), [])
+
+    def test_bad_requests(self):
+        self.assertEqual(self.call("POST", "/read", {"files": []})[0], 400)
+        self.assertEqual(self.call("POST", "/read", {"worker": "../w1", "files": [{"path": "w1/cv.txt"}]})[0], 400)
+        self.assertEqual(self.call("POST", "/read", {"files": [{"path": "w1/cv.txt", "kind": "photo"}]})[0], 400)
+        self.assertEqual(self.call("POST", "/read", raw=b"not json")[0], 400)
+        plain = self.call("POST", "/read", raw=b"{}", headers={"Content-Type": "text/plain"})
+        self.assertEqual(plain[0], 415)
+        self.assertEqual(self.call("GET", "/read")[0], 404)
+        self.assertEqual(self.call("POST", "/nothing", {})[0], 404)
+
+    def test_only_this_pc_and_allowed_pages(self):
+        self.assertEqual(self.call("GET", "/health", headers={"Host": "reader.example.invalid"})[0], 400)
+        status, _, _ = self.call("POST", "/read", {"files": [{"path": "w1/cv.txt"}]},
+                                 headers={"Origin": "http://elsewhere.invalid"})
+        self.assertEqual(status, 403)
+        status, _, headers = self.call("OPTIONS", "/read", headers={"Origin": self.ORIGIN,
+                                                                     "Access-Control-Request-Method": "POST"})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], self.ORIGIN)
+        self.assertEqual(self.call("OPTIONS", "/read", headers={"Origin": "http://elsewhere.invalid"})[0], 403)
+        status, _, headers = self.call("GET", "/health", headers={"Origin": self.ORIGIN})
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, self.ORIGIN))
+
+    def test_a_token_when_one_is_set(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.start(token="an-invented-token-0123456789")
+        self.assertEqual(self.call("GET", "/health")[0], 401)
+        self.assertEqual(self.call("GET", "/health", headers={"X-Reader-Token": "wrong"})[0], 401)
+        self.assertEqual(self.call("GET", "/health", headers={"X-Reader-Token": "an-invented-token-0123456789"})[0], 200)
+
+    def test_checked_answers_are_kept_masked_for_scoring(self):
+        result = cv_fields.extract(pages(CV))
+        saved = json.loads(json.dumps(result["bfCv"]))
+        saved["personal"]["firstName"] = "Sample 2345 6789 0124"   # a number typed where it never belongs
+        body = {"worker": "w1", "saved": saved, "mobile": "+91 90000 12345", "checked": {"mobile": {
+            "by": "BF OBS", "at": "2026-12-08T10:00:00Z", "changed": False}}, "ignored": "x"}
+        status, answer, _ = self.call("POST", "/checked", body)
+        self.assertEqual((status, answer), (200, {"kept": "w1.json"}))
+        record = json.loads((self.folder / "data" / "checked" / "w1.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["id"], "w1")
+        self.assertNotIn("ignored", record)
+        self.assertNotIn("2345 6789 0124", json.dumps(record))
+        self.assertEqual(record["mobile"], "+91 90000 12345")
+        draft = {"bfCv": result["bfCv"], "mobile": result["mobile"], "extraction": {"fields": result["fields"]}}
+        rows = {r[1]: r[4] for r in cv_read.checked_rows({"w1": draft}, {"w1": record})}
+        self.assertEqual(rows["mobile"], "right")
+        self.assertEqual(self.call("POST", "/checked", {"worker": "w1"})[0], 400)
+        self.assertEqual(self.call("POST", "/checked", {"worker": "a/b", "saved": {}})[0], 400)
+
+    def test_it_never_keeps_data_inside_the_repo(self):
+        with self.assertRaises(SystemExit):
+            self.cv_service.Reader(ROOT / "reader" / "service-data")
+        self.assertFalse((ROOT / "reader" / "service-data").exists())
+
+
+def base64_of(text):
+    import base64
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,312 @@
+"""The CV reader as a small service on the same PC as BlueForce (D153, docs/cv-reader-service.md).
+
+    python reader/cv_service.py --data DIR [--root FOLDER ...] [--port 5185] [--allow-origin URL ...]
+                                [--token-file FILE] [--lang eng+hin] [--second auto|on|off]
+
+    GET  /health   {"ok": true, "api": 1, "engine": "KRONOS CV reader", "ocr": [...], "busy": false}
+    POST /read     {"worker": "<id>", "files": [{"path": "<a file under a --root>", "kind": "cv" | "other"},
+                                                {"name": "cv.pdf", "data": "<base64>", "kind": "cv"}]}
+                   -> {"worker", "bfCv", "mobile", "extraction", "files", "pageCount", "problems"}
+    POST /checked  {"worker": "<id>", "saved": <BF CV>, "mobile": "...", "checked": <CheckedFields>, ...}
+                   -> {"kept": "<id>.json"}, in DIR/checked (or --checked), which `cv_read.py score --checked` reads
+
+`extraction` is BlueForce's AiExtraction (apps/web/src/domain/aiExtraction.ts): at, engine, pagesRead, fields (a field
+path to "high", "low" or "missing") and unreadable. `bfCv` is null when no file could be read at all.
+
+It listens on 127.0.0.1 only: nothing on the network can reach it. A request must name this PC (Host), a browser page
+must come from an --allow-origin, and with --token-file every request carries the token as X-Reader-Token. Files are
+taken from under a --root only. A sent file is written to DIR/uploads only while it is read, and deleted then. What is
+kept (the masked text in DIR/text, the checked answers) has every identity number cut to its last four characters
+before it is written. DIR must be outside this repo. One file is read at a time; /health answers meanwhile.
+"""
+import argparse
+import base64
+import binascii
+import datetime as dt
+import hmac
+import json
+import re
+import secrets
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cv_read  # noqa: E402
+import cv_text  # noqa: E402
+
+API = 1
+PORT = 5185
+MAX_BODY = 64 * 1024 * 1024     # bytes: a worker's files, sent as base64
+MAX_FILES = 40
+WORKER = re.compile(r"[A-Za-z0-9_-]{1,64}")
+KINDS = ("cv", "other")
+KEPT_FROM_CHECK = ("saved", "mobile", "checked", "start", "startMobile", "fields")
+
+
+class Refused(Exception):
+    """A request the service won't do: the HTTP status, and why in plain words."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _masked(value):
+    """Every string in a JSON value with its identity numbers cut to the last four (cv_text.mask)."""
+    if isinstance(value, str):
+        return cv_text.mask(value)
+    if isinstance(value, list):
+        return [_masked(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _masked(item) for key, item in value.items()}
+    return value
+
+
+class Reader:
+    """What the service does, apart from HTTP."""
+
+    def __init__(self, data, roots=(), exe=None, lang="eng", rapid=False, max_pages=cv_text.MAX_PAGES, checked=None):
+        self.data = cv_read.outside_repo(data)
+        self.cache, self.uploads = self.data / "text", self.data / "uploads"
+        self.checked = cv_read.outside_repo(checked) if checked else self.data / "checked"
+        for folder in (self.cache, self.checked, self.uploads):
+            folder.mkdir(parents=True, exist_ok=True)
+        for left in self.uploads.iterdir():   # a file sent while the service last stopped
+            left.unlink()
+        self.roots = [Path(root).resolve() for root in roots]
+        self.exe, self.lang, self.rapid, self.max_pages = exe, lang, rapid, max_pages
+        self.lock = threading.Lock()
+
+    def health(self):
+        ocr = (["Tesseract", "RapidOCR"] if self.rapid else ["Tesseract"]) if self.exe else []
+        return {"ok": True, "api": API, "engine": cv_read.ENGINE, "ocr": ocr, "busy": self.lock.locked()}
+
+    def _under_root(self, given):
+        path = Path(given)
+        tries = [path] if path.is_absolute() else [root / path for root in self.roots]
+        for found in (p.resolve() for p in tries):
+            if any(found == root or root in found.parents for root in self.roots) and found.is_file():
+                return found
+        if not self.roots:
+            raise Refused(403, "This service was started without --root: send the file itself.")
+        if not any(any(p.resolve() == r or r in p.resolve().parents for r in self.roots) for p in tries):
+            raise Refused(403, f"{path.name} is not in a folder this service reads from.")
+        raise Refused(404, f"{path.name} was not found.")
+
+    def _file(self, item, sent):
+        """(the file to read, its name, its kind); a sent file is written to DIR/uploads and listed in `sent`."""
+        if not isinstance(item, dict):
+            raise Refused(400, "Each file is {\"path\": ...} or {\"name\": ..., \"data\": ...}.")
+        kind = item.get("kind", "cv")
+        if kind not in KINDS:
+            raise Refused(400, 'A file\'s kind is "cv" or "other".')
+        if isinstance(item.get("path"), str) and item["path"].strip():
+            path = self._under_root(item["path"])
+            name = path.name
+        elif isinstance(item.get("data"), str):
+            name = Path(str(item.get("name") or "")).name
+            if not name:
+                raise Refused(400, "A sent file needs its name.")
+            try:
+                raw = base64.b64decode(item["data"], validate=True)
+            except (binascii.Error, ValueError):
+                raise Refused(400, f"{name}: its data is not base64.") from None
+            path = self.uploads / (secrets.token_hex(12) + Path(name).suffix.lower())
+            path.write_bytes(raw)
+            sent.append(path)
+        else:
+            raise Refused(400, "Each file is {\"path\": ...} or {\"name\": ..., \"data\": ...}.")
+        if Path(name).suffix.lower() not in cv_text.SUPPORTED:
+            raise Refused(415, f"{name}: only {', '.join(sorted(cv_text.SUPPORTED))} files are read.")
+        return path, name, kind
+
+    def read(self, body):
+        worker = body.get("worker")
+        if worker is not None and not (isinstance(worker, str) and WORKER.fullmatch(worker)):
+            raise Refused(400, "worker is letters, digits, - and _ (at most 64).")
+        files = body.get("files")
+        if not isinstance(files, list) or not files:
+            raise Refused(400, "files lists the worker's files.")
+        if len(files) > MAX_FILES:
+            raise Refused(413, f"At most {MAX_FILES} files at a time.")
+        sent = []
+        with self.lock:
+            try:
+                given, names = {"cv": [], "other": []}, {}
+                for item in files:
+                    path, name, kind = self._file(item, sent)
+                    given[kind].append(str(path))
+                    names[path.name] = name
+                draft = cv_read.read_one(given, self.cache, self.exe, self.lang, self.max_pages, self.rapid)
+            finally:
+                for path in sent:
+                    path.unlink(missing_ok=True)
+
+        def named(text):   # a sent file's own name, not the name it had in DIR/uploads
+            for temporary, name in names.items():
+                text = text.replace(temporary, name)
+            return text
+        return {"worker": worker, "bfCv": draft["bfCv"], "mobile": draft["mobile"], "extraction": draft["extraction"],
+                "files": [named(f) for f in draft["files"]], "pageCount": draft["pageCount"],
+                "problems": [named(p) for p in draft["problems"]]}
+
+    def keep_checked(self, body):
+        worker = body.get("worker")
+        if not (isinstance(worker, str) and WORKER.fullmatch(worker)):
+            raise Refused(400, "worker is letters, digits, - and _ (at most 64).")
+        if not isinstance(body.get("saved"), dict):
+            raise Refused(400, "saved is the BF CV as the checker saved it.")
+        record = {"id": worker, "at": dt.datetime.now().isoformat(timespec="seconds"),
+                  **_masked({key: body[key] for key in KEPT_FROM_CHECK if key in body})}
+        target = self.checked / f"{worker}.json"
+        part = target.with_suffix(".part")
+        part.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        part.replace(target)
+        return {"kept": target.name}
+
+
+def handler(reader, origins=(), token=None, log=True):
+    """The HTTP side: checks who is asking, then hands the request to `reader`."""
+    origins = set(origins)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = f"KRONOS-CV-reader/{API}"
+
+        def log_message(self, fmt, *args):   # the method, path and status only: never what was read
+            if log:
+                sys.stderr.write(f"{self.log_date_time_string()} {fmt % args}\n")
+
+        def _cors(self):
+            origin = self.headers.get("Origin")
+            return {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin in origins else {"Vary": "Origin"}
+
+        def _send(self, status, value, extra=None):
+            body = json.dumps(value, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            for name, text in {"Content-Type": "application/json; charset=utf-8", "Content-Length": str(len(body)),
+                               "Cache-Control": "no-store", **self._cors(), **(extra or {})}.items():
+                self.send_header(name, text)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _check(self):
+            """Refused unless the request names this PC, comes from an allowed page and carries the token."""
+            port = self.server.server_address[1]
+            if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                raise Refused(400, "Ask for 127.0.0.1 or localhost.")
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in origins:
+                raise Refused(403, "This page may not use the CV reader.")
+            if token is not None and not hmac.compare_digest(self.headers.get("X-Reader-Token", ""), token):
+                raise Refused(401, "The X-Reader-Token is missing or wrong.")
+
+        def _refused(self, refused):
+            self.close_connection = True
+            self._send(refused.status, {"error": refused.message}, {"Connection": "close"})
+
+        def do_OPTIONS(self):   # a browser page's preflight before its POST
+            port = self.server.server_address[1]
+            if (self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                    or self.headers.get("Origin") not in origins):
+                return self._refused(Refused(403, "This page may not use the CV reader."))
+            self.send_response(204)
+            for name, text in {**self._cors(), "Access-Control-Allow-Methods": "GET, POST",
+                               "Access-Control-Allow-Headers": "Content-Type, X-Reader-Token",
+                               "Access-Control-Max-Age": "600", "Content-Length": "0"}.items():
+                self.send_header(name, text)
+            self.end_headers()
+
+        def do_GET(self):
+            try:
+                self._check()
+                if self.path.split("?")[0] != "/health":
+                    raise Refused(404, "Not found.")
+                self._send(200, reader.health())
+            except Refused as refused:
+                self._refused(refused)
+
+        def do_POST(self):
+            try:
+                self._check()
+                route = {"/read": reader.read, "/checked": reader.keep_checked}.get(self.path.split("?")[0])
+                if route is None:
+                    raise Refused(404, "Not found.")
+                if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                    raise Refused(415, "Send JSON (Content-Type: application/json).")
+                length = self.headers.get("Content-Length")
+                if length is None or not length.isdigit():
+                    raise Refused(411, "Content-Length is needed.")
+                if int(length) > MAX_BODY:
+                    raise Refused(413, f"At most {MAX_BODY // (1024 * 1024)} MB at a time.")
+                try:
+                    body = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    raise Refused(400, "The body is not JSON.") from None
+                if not isinstance(body, dict):
+                    raise Refused(400, "The body is a JSON object.")
+                self._send(200, route(body))
+            except Refused as refused:
+                self._refused(refused)
+            except Exception as error:   # never the file's text or name: they may be a person's
+                sys.stderr.write(f"The reader failed: {type(error).__name__}\n")
+                self._refused(Refused(500, f"The reader failed ({type(error).__name__})."))
+
+    return Handler
+
+
+def serve(reader, port=PORT, origins=(), token=None, log=True):
+    """The server, listening on 127.0.0.1 (port 0: any free port); call serve_forever() on it."""
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(reader, origins, token, log))
+    server.daemon_threads = True
+    return server
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="The CV reader as a service on this PC, for BlueForce.")
+    parser.add_argument("--data", required=True, help="folder outside the repo: text, checked answers, uploads")
+    parser.add_argument("--checked", help="where checked answers go (default DATA/checked)")
+    parser.add_argument("--root", action="append", default=[], help="a folder whose files may be read by path")
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--allow-origin", action="append", default=[], help="a page allowed to call it, e.g. "
+                        "http://localhost:5182")
+    parser.add_argument("--token-file", help="a file holding the token every request must carry")
+    parser.add_argument("--lang", default="eng+hin")
+    parser.add_argument("--max-pages", type=int, default=cv_text.MAX_PAGES)
+    parser.add_argument("--second", choices=("auto", "on", "off"), default="auto",
+                        help="RapidOCR beside Tesseract: when installed (auto), required (on) or never (off)")
+    args = parser.parse_args(argv)
+    token = None
+    if args.token_file:
+        token = Path(args.token_file).read_text(encoding="utf-8").strip()
+        if len(token) < 16:
+            sys.exit(f"The token in {args.token_file} is shorter than 16 characters.")
+    for root in args.root:
+        if not Path(root).is_dir():
+            sys.exit(f"{root} is not a folder.")
+    exe, lang, rapid = cv_read.engines(args.lang, args.second)
+    if exe and args.second == "on" and not rapid:
+        return 1
+    reader = Reader(args.data, args.root, exe, lang, rapid, args.max_pages, args.checked)
+    try:
+        server = serve(reader, args.port, args.allow_origin, token)
+    except OSError as error:
+        print(f"Port {args.port} can't be used ({error.strerror}): is the CV reader already running?")
+        return 1
+    print(f"The CV reader is listening on http://127.0.0.1:{server.server_address[1]}/ (this PC only). "
+          "Press Ctrl+C to stop it.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

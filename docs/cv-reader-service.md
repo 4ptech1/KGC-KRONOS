@@ -1,0 +1,150 @@
+# The CV reading service: hand-over note for BlueForce's developer
+
+KRONOS's CV reader (D149 to D153) reads a worker's CV and documents and fills in a draft of BlueForce's BF CV, saying
+for each field how sure it is. `reader/cv_service.py` offers it as a small web service on the same PC as BlueForce.
+This note says what it does, how to install it on BlueForce's server PC, and how BlueForce calls it. **The change to
+BlueForce's repo is yours to make**: KRONOS only provides the service and this contract.
+
+## What it gives you
+
+BlueForce already has the place for it. `apps/web/src/data/mockAiExtractor.ts` says "A real OCR service and model
+replace this later; the shape stays", and the service returns that shape:
+
+- `bfCv`: a BF CV (`domain/bfCv.ts`), or `null` when no file could be read at all (use `emptyBfCv(candidate)`).
+- `extraction`: an `AiExtraction` (`domain/aiExtraction.ts`): `at`, `engine` ("KRONOS CV reader"), `pagesRead`,
+  `fields` (a field path from `fieldPaths` mapped to `"high"`, `"low"` or `"missing"`), and `unreadable: true` when
+  nothing could be read (then the candidate needs typing, as decision 403 says). It also has `ocr`, the engines used.
+- `mobile`: the mobile number, 10 digits, apart from the BF CV (as `Candidate.mobile`). `fields.mobile` is its
+  confidence; `openFlag` doesn't know that path, so flag it yourself as Server Test does (amber when `"low"` and not
+  yet looked at, red when `"missing"` and the box is still empty).
+
+The Check screen's flags (decision 403: amber "AI not sure / Looks right", red "Not found", `components/bfcv/aiFlags.tsx`)
+then work unchanged. When a checker approves, send the saved BF CV and its `CheckedFields` back (`POST /checked`): that
+is how the reader is measured and later improved.
+
+**How good it is today** (8 Dec 2026, 40 real CVs on Boss's PC, against the master list): about 64% of the fields it
+is scored on are right; 10 of 219 were wrong yet marked sure; every other miss is flagged amber or red. A person still
+checks every CV.
+
+## The contract (API version 1)
+
+The service listens on `127.0.0.1` only (default port 5185): nothing on the network can reach it, so call it from
+BlueForce's server on the same PC, never from client PCs. All bodies are JSON, UTF-8.
+
+`GET /health` → `200 {"ok": true, "api": 1, "engine": "KRONOS CV reader", "ocr": ["Tesseract", "RapidOCR"], "busy": false}`
+
+`POST /read`
+
+```json
+{"worker": "c-000123",
+ "files": [{"path": "c-000123/cv.pdf", "kind": "cv"},
+           {"path": "c-000123/aadhaar.jpg", "kind": "other"},
+           {"name": "photo-of-cv.jpg", "data": "<base64>", "kind": "cv"}]}
+```
+
+- `worker` (optional): letters, digits, `-` and `_`, at most 64; it is only echoed back.
+- Each file is either `path`, a file under one of the service's `--root` folders (relative to it, or absolute inside
+  it), or `name` with `data` in base64. `kind` is `"cv"` (the default) or `"other"`: other documents (Aadhaar, PAN,
+  passport, certificates) check and fill the identity fields and certificates. At most 40 files and 64 MB a request.
+- Files read: `.pdf`, `.docx`, `.txt`, `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.bmp`, `.webp`; at most 12 pages a
+  file.
+
+→ `200 {"worker", "bfCv", "mobile", "extraction", "files": [names read], "pageCount", "problems": ["name: why", ...]}`.
+A file that can't be read is listed in `problems`; the others are still read.
+
+`POST /checked`
+
+```json
+{"worker": "c-000123", "saved": { "...the BF CV as approved...": "" }, "mobile": "9000012345",
+ "checked": { "personal.dateOfBirth": {"by": "BF OBS", "at": "2027-04-01T10:00:00Z", "changed": true} },
+ "start": { "...the draft the checker started from (optional)...": "" }, "fields": { "...extraction.fields (optional)": "" }}
+```
+
+→ `200 {"kept": "c-000123.json"}`, written to the service's checked folder (one file per worker; a later one replaces
+it). Every string in it has its identity numbers cut to the last four characters first.
+
+**Errors** are `{"error": "<plain words>"}` with 400 (a bad request), 401 (token missing or wrong), 403 (a file outside
+the roots, or a browser page not allowed), 404, 411, 413 (too big), 415 (not JSON, or a file type it doesn't read) or
+500. **Reading takes time:** a page of PDF text is instant, a scan or photo about 7 seconds a page with both engines, so
+a worker's folder can take a minute or two. The masked text of every file is kept (by the file's SHA-256), so a file
+read once comes back at once. One request is read at a time; `/health` answers meanwhile (`busy`).
+
+## Calling it from the network-app server
+
+The server runs on Electron 22's Node 16, which has no `fetch`: use `node:http`. A sketch (types from `domain/`):
+
+```ts
+import { request } from 'node:http'
+
+export function readCv(worker: string, files: { path: string; kind: 'cv' | 'other' }[]): Promise<ReaderAnswer> {
+  const body = Buffer.from(JSON.stringify({ worker, files }))
+  return new Promise((resolve, reject) => {
+    const req = request(
+      { host: '127.0.0.1', port: 5185, path: '/read', method: 'POST', timeout: 300000,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': body.length } },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () => {
+          const answer = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          res.statusCode === 200 ? resolve(answer) : reject(new Error(answer.error))
+        })
+      },
+    )
+    req.on('timeout', () => req.destroy(new Error('The CV reader took too long')))
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+// interface ReaderAnswer { worker: string | null; bfCv: BfCv | null; mobile: string; extraction: AiExtraction;
+//                          files: string[]; pageCount: number; problems: string[] }
+```
+
+Where it goes: the network server has no CV-reading step yet (8 Dec 2026). The prototype's `runAi` and `readCv` in
+`apps/web/src/data/MockOnboardingRepository.ts` show the flow: when a CV arrives, read it, keep `extraction` and
+`bfCv`, move the candidate to `awaiting_approval`, or to `needs_typing` when `unreadable`. Pass the uploads as paths
+under `C:\BlueForce-Data\files` (start the service with that folder as `--root`), so nothing is copied. If the
+service doesn't answer, treat the CV as unread (needs typing): BlueForce must work without it.
+
+## Installing it on the server PC (after its Windows upgrade)
+
+1. **Python 3.11** (64-bit, from python.org), for all users.
+2. **Tesseract 5** (Apache 2.0) with English and Hindi (`eng`, `hin`, `osd`). The reader finds it through the
+   `TESSERACT_EXE` environment variable, in `PATH`, or in `C:\Program Files\Tesseract-OCR`.
+3. **KRONOS's reader:** the `reader/` folder and `requirements-reader.txt` from this repo, in a folder of their own,
+   e.g. `C:\KRONOS-Reader`. Then `python -m pip install --require-hashes -r requirements-reader.txt`.
+4. Optional, more accurate on phone photos: RapidOCR, `python -m pip install --no-deps --require-hashes -r
+   requirements-reader-ocr2.txt` (93.5 MB). If Windows' Microsoft C++ runtime is older than 14.40, the reader loads the
+   newer one that comes inside those packages (D151); installing the current Visual C++ Redistributable also does.
+5. A data folder, e.g. `C:\BlueForce-Data\cv-reader`: it holds the masked text (`text\`) and the checked answers
+   (`checked\`). Sent files are written to `uploads\` only while they are read. Back it up with the rest of
+   `C:\BlueForce-Data`.
+6. Start it when Windows starts (a scheduled task "At startup", run whether a user is logged on or not, as the same
+   account as BlueForce Server):
+
+```
+"C:\Program Files\Python311\python.exe" -I C:\KRONOS-Reader\reader\cv_service.py --data C:\BlueForce-Data\cv-reader --root C:\BlueForce-Data\files
+```
+
+   Add `--token-file C:\BlueForce-Data\cv-reader\token.txt` (a random string of 16 or more characters, readable only
+   by that account) if other people log on to the server PC: then every request carries it as `X-Reader-Token`.
+7. Check: `http://127.0.0.1:5185/health` in a browser on the server PC answers `"ok": true`.
+
+## What it keeps, and privacy
+
+- Workers' files are read where they are; a file sent as `data` is written to `uploads\` only while it is read, then
+  deleted (and any left over from a crash is deleted when the service starts).
+- Any 12-digit Aadhaar-like number is checked (Verhoeff) and cut to its last four characters right after reading,
+  before anything is written; passport and PAN numbers too. The kept text, the drafts and the checked answers hold only
+  last fours, as BlueForce's own rule says.
+- Nothing goes on the internet: no cloud OCR, nothing downloaded at run time. The service's log lists only the method,
+  path and status of each request, never a name or a file.
+- A browser page may call it only if its address is given with `--allow-origin` (Server Test on Boss's PC uses
+  `http://localhost:5182`); requests must name `127.0.0.1` or `localhost`.
+
+## Where it runs today
+
+On Boss's home PC, for Server Test (BlueForce with the real workers, this PC only): the BF taskbar app starts the
+service when it opens and stops it when it closes, and Server Test's Digitize page asks it to read the worker's folder
+when the page opens (8 Dec 2026: all 35 Digitize pages read through it, 0 errors; without the service the pages use the
+drafts built into the copy). "Mark work-ready" sends the checked CV to `POST /checked`.
