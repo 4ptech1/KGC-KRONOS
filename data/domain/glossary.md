@@ -1,7 +1,8 @@
 # The KRONOS glossary: welding, pressure-vessel, estimation and shop words (D133, E1)
 
 In-house (D25): written by Claude through our pipeline from the words KGC's own documents use (the survey,
-`docs/kgc-documents.md`), for Boss to read and correct. **It is for understanding requests, never for answers:** KRONOS
+`docs/kgc-documents.md`), and, from D152, the words of BlueForce's workers and their trades (English and Hindi), for
+Boss to read and correct. **It is for understanding requests, never for answers:** KRONOS
 uses it to match the words a person types to the recipes it already has (the recipe finder, `compiler/kronos_finder.py`)
 and, from March 2027, to teach the model KGC's way of writing requests. No number, rule or code value here is used in a
 calculation; those come only from Boss's confirmed rules (`docs/engineering-knowledge-plan.md`).
@@ -95,3 +96,16 @@ people write it, separated by `;` (single words are matched by the recipe finder
 | oem | the original maker of the equipment | OEM; original manufacturer | shop |
 | tba | to be advised: not known yet | TBA; TBC; to be confirmed | shop |
 | srno | the serial number column of a list | Sr.No.; Sr Nos; Sl.; S.No.; serial number | shop |
+| welder | a worker who welds | वेल्डर; arc welder; TIG welder; argon welder; MIG welder | shop |
+| fitter | a worker who sets parts up for welding | फिटर; pipe fitter; structural fitter; semi fitter; assembly fitter | shop |
+| fabricator | a worker who marks out, cuts and assembles steelwork | फेब्रिकेटर; pipe fabricator; structural fabricator | shop |
+| grinderman | a worker who grinds and prepares joints and welds | ग्राइंडर; grinder; grinding man | shop |
+| rigger | a worker who slings and moves heavy parts | रिगर; rigging | shop |
+| helper | a worker who helps a skilled worker | हेल्पर; सहायक; khalasi; खलासी; mazdoor; मजदूर | shop |
+| gascutter | a worker who cuts plate with gas or plasma | gas cutter; गैस कटर; plasma cutting operator | shop |
+| bfid | BlueForce's number for a worker | BF ID; BF number | shop |
+| bfcv | BlueForce's standard CV form for a worker | BF CV; digitized CV; Digitize CV | shop |
+| masterlist | BlueForce's list of workers before they join the app | master list; onboarding list; manpower list; worker list | shop |
+| aadhaar | India's 12-digit identity number, shown only by its last four digits | Aadhar; Adhar; आधार; UIDAI | shop |
+| passport | the travel document, a letter and digits | पासपोर्ट; PP | shop |
+| experience | the years a worker has worked | अनुभव; yrs of exp; work experience | shop |

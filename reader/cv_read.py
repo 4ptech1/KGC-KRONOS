@@ -1,0 +1,433 @@
+"""The CV reader's command line (D149, docs/cv-reader-plan.md).
+
+    python reader/cv_read.py read --manifest cvs.json --out DIR      {"<worker>": ["<file>", ...]} -> DIR/drafts.json
+    python reader/cv_read.py read FILE_OR_FOLDER --out DIR           one draft per file
+    python reader/cv_read.py score DIR/drafts.json --key answers.json --xlsx DIR/scores.xlsx
+    python reader/cv_read.py score DIR/drafts.json --checked CHECKED_DIR --split split.json --half tune --xlsx ...
+    python reader/cv_read.py split DIR/drafts.json --out split.json
+
+`--key` holds what is known about each worker (a master list); `--checked` holds BF CVs a person checked, one
+<worker>.json each ({"saved": <BF CV>, "mobile": "..."}): every field of them is scored (D150). `split` gives each
+worker a half once and for all, "tune" or "held"; workers new to it go to "held". Rules are tuned on "tune" only, and
+"held" is scored at the end of a round, as data/eval is for the recipes.
+
+DIR must be outside this repo: drafts and text come from people's CVs and are never committed. The text of each file
+(identity numbers already masked) is kept in DIR/text, so a change to the rules needs no second OCR run.
+Exit code 1 when a file could not be read (the others are still done).
+"""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cv_fields  # noqa: E402
+import cv_text  # noqa: E402
+import ocr_rapid  # noqa: E402
+
+REPO = HERE.parent
+ENGINE = "KRONOS CV reader"
+CACHE_VERSION = 2   # raise it when cv_text reads or masks differently (2: turned upright, boxes, facts, kinds)
+
+
+def outside_repo(path):
+    path = Path(path).resolve()
+    if path == REPO or REPO in path.parents:
+        sys.exit(f"{path} is inside the repo. CV text and drafts are personal data: choose a folder outside {REPO}.")
+    return path
+
+
+def cached_text(path, cache, exe, lang, max_pages, rapid=False):
+    """The file's masked text, read once and kept in `cache`; `rapid`: as RapidOCR reads it, kept apart."""
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if rapid:
+        kept, settings = cache / f"{digest}.rapid.json", [CACHE_VERSION, "rapid", ocr_rapid.VERSION, max_pages]
+    else:
+        kept, settings = cache / f"{digest}.json", [CACHE_VERSION, lang, max_pages]
+    if kept.exists():
+        data = json.loads(kept.read_text(encoding="utf-8"))
+        if data.get("settings") == settings:
+            return data
+    data = {"settings": settings,
+            **cv_text.read_file(path, exe, lang, max_pages, rapid=ocr_rapid.read if rapid else None)}
+    kept.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
+def _share_facts(pages, others):
+    """Both engines' readings of a page keep every checked fact either one found: a check digit that passes is
+    proof whichever engine read it."""
+    for page, other in zip(pages, others):
+        seen = {(f["kind"], f["last4"]) for f in page["facts"]}
+        page["facts"] = page["facts"] + [f for f in other["facts"] if (f["kind"], f["last4"]) not in seen]
+
+
+def read_one(files, cache, exe, lang, max_pages, rapid=False, first="tesseract"):
+    """One draft from a worker's files, and the problems met. `files` is a list of CV files, or
+    {"cv": [...], "other": [...]}: the other documents (ID cards, certificates) check and fill the identity fields.
+    `rapid`: RapidOCR reads the scans too, and fills what the `first` engine's draft left empty (cv_fields.combine)."""
+    if isinstance(files, dict):
+        files = [(f, True) for f in files.get("cv", [])] + [(f, False) for f in files.get("other", [])]
+    else:
+        files = [(f, True) for f in files]
+    pages, seconds, problems, count = [], [], [], 0
+    for file, from_cv in files:
+        try:
+            data = cached_text(Path(file), cache, exe, lang, max_pages)
+            second = cached_text(Path(file), cache, exe, lang, max_pages, rapid=True) if rapid else None
+        except (cv_text.ReadError, OSError) as error:
+            problems.append(f"{Path(file).name}: {error}")
+            continue
+        pages += [dict(page, fromCv=from_cv) for page in data["pages"]]
+        if second and data["pages"] and len(second["pages"]) == len(data["pages"]):
+            _share_facts(pages[-len(data["pages"]):], second["pages"])
+            seconds += [dict(page, fromCv=from_cv) for page in second["pages"]]
+            _share_facts(seconds[-len(data["pages"]):], data["pages"])
+        else:
+            seconds += [dict(page, fromCv=from_cv) for page in data["pages"]]
+        count += data["pageCount"]
+    files = [f for f, _ in files]
+    result = cv_fields.extract(pages) if pages else {"bfCv": None, "mobile": "", "fields": {}, "unreadable": True}
+    if rapid and pages:
+        other = cv_fields.extract(seconds)
+        result = cv_fields.combine(*((result, other) if first == "tesseract" else (other, result)))
+    extraction = {"at": dt.datetime.now().isoformat(timespec="seconds"), "engine": ENGINE, "pagesRead": len(pages),
+                  "ocr": ["Tesseract", "RapidOCR"] if rapid else ["Tesseract"],
+                  "fields": result["fields"], **({"unreadable": True} if result["unreadable"] else {})}
+    return {"bfCv": result["bfCv"], "mobile": result["mobile"], "extraction": extraction,
+            "files": [Path(f).name for f in files], "pageCount": count, "problems": problems}
+
+
+def manifest_of(args):
+    if args.manifest:
+        data = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        return {key: files for key, files in data.items() if files}
+    if not args.source:
+        sys.exit("Give a file, a folder or --manifest.")
+    source = Path(args.source)
+    if source.is_file():
+        return {source.name: [str(source)]}
+    return {p.relative_to(source).as_posix(): [str(p)] for p in sorted(source.rglob("*"))
+            if p.is_file() and p.suffix.lower() in cv_text.SUPPORTED}
+
+
+def read(args):
+    out = outside_repo(args.out)
+    cache = out / "text"
+    cache.mkdir(parents=True, exist_ok=True)
+    exe = cv_text.find_tesseract()
+    lang = args.lang
+    if exe:
+        have = cv_text.tesseract_languages(exe)
+        lang = "+".join(part for part in lang.split("+") if part in have) or "eng"
+    else:
+        print("Tesseract was not found: scans and photos can't be read.")
+    rapid = False
+    if args.second != "off" and exe:   # before any PDF is opened, so the C++ runtime can still be chosen
+        rapid = ocr_rapid.engine() is not None
+        print("RapidOCR reads the scans too." if rapid else f"RapidOCR is not used: {ocr_rapid.why_not()}.")
+        if not rapid and args.second == "on":
+            return 1
+    manifest = manifest_of(args)
+    drafts, failed = {}, 0
+    for n, (key, files) in enumerate(manifest.items(), start=1):
+        drafts[key] = read_one(files, cache, exe, lang, args.max_pages, rapid, args.first)
+        failed += len(drafts[key]["problems"])
+        print(f"{n}/{len(manifest)}: {drafts[key]['extraction']['pagesRead']} pages"
+              + (", unreadable" if drafts[key]["extraction"].get("unreadable") else "")
+              + (f", {len(drafts[key]['problems'])} problem(s)" if drafts[key]["problems"] else ""), flush=True)
+    (out / "drafts.json").write_text(json.dumps(drafts, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(drafts)} drafts in {out / 'drafts.json'}; {failed} file(s) could not be read")
+    return 1 if failed else 0
+
+
+# ---- scoring ---------------------------------------------------------------------------------------------------------
+
+SCORED = ("name", "dateOfBirth", "mobile", "trade", "processes", "aadhaarLast4", "passportLast4")
+RESULTS = ("right", "right, marked unsure", "wrong, marked unsure", "WRONG, marked sure", "missing")
+
+
+def _words(name):
+    return sorted(re.sub(r"[^a-z]+", " ", str(name).lower()).split())
+
+
+def answer_of(draft, field):
+    """(the value the draft gives, its confidence) for one scored field."""
+    cv, fields = draft.get("bfCv") or {}, draft["extraction"]["fields"]
+    personal = cv.get("personal", {})
+    if field == "name":
+        value = f"{personal.get('firstName', '')} {personal.get('lastName', '')}".strip()
+        return value, fields.get("personal.firstName")
+    if field == "dateOfBirth":
+        return personal.get("dateOfBirth", ""), fields.get("personal.dateOfBirth")
+    if field == "mobile":
+        return draft.get("mobile", ""), fields.get("mobile")
+    if field == "trade":
+        return cv.get("trade", ""), fields.get("trade")
+    if field == "processes":
+        return cv.get("skills", {}).get("processes", {}).get("picked", []), fields.get("skills.processes")
+    kind = "Aadhaar" if field == "aadhaarLast4" else "Passport"
+    found = next((i["last4"] for i in cv.get("ids", []) if i["type"] == kind), "")
+    return found, fields.get(f"ids.{kind}.last4")
+
+
+def same(field, expected, got):
+    if field == "name":
+        return _words(expected) == _words(got)
+    if field == "processes":
+        return set(expected) == set(got)
+    return str(expected) == str(got)
+
+
+def judge(field, expected, draft):
+    got, confidence = answer_of(draft, field)
+    if not got:
+        return "missing", got
+    if same(field, expected, got):
+        return ("right" if confidence == "high" else "right, marked unsure"), got
+    return ("WRONG, marked sure" if confidence == "high" else "wrong, marked unsure"), got
+
+
+def score_rows(drafts, key):
+    """[(worker, field, expected, got, result)] for every known answer of every drafted worker."""
+    rows = []
+    for worker, answers in key.items():
+        draft = drafts.get(worker)
+        if not draft:
+            continue
+        for field in SCORED:
+            if answers.get(field):
+                result, got = judge(field, answers[field], draft)
+                rows.append((worker, field, answers[field], got, result))
+    return rows
+
+
+# ---- checked answers (D150) ------------------------------------------------------------------------------------------
+
+NOT_SCORED = {"personal.nationality"}   # the form starts with "Indian": a match says nothing about the reader
+GROUPS = (("Name", r"personal\.(firstName|lastName)$"), ("Birth date and gender", r"personal\.(dateOfBirth|gender)$"),
+          ("Address", r"personal\.(permanent|current)Address\."), ("Mobile", r"mobile$"), ("Trade", r"trade$"),
+          ("ID proof", r"ids\."), ("Skills", r"skills\."), ("Jobs", r"experience\."),
+          ("Certificates", r"(tradeTests|wpqs|ibrs)\."))
+
+
+def _id_key(item):
+    return item.get("type") if isinstance(item, dict) and "last4" in item and "type" in item else None
+
+
+def field_paths(cv):
+    """Every filled field of a BF CV as a path, as BlueForce's fieldPaths (domain/aiExtraction.ts) names them."""
+    paths = []
+
+    def walk(value, path):
+        if value is None or isinstance(value, bool):
+            return
+        if isinstance(value, str):
+            if value.strip():
+                paths.append(path)
+        elif isinstance(value, list):
+            for i, item in enumerate(value):
+                walk(item, f"{path}.{_id_key(item) or i}")
+        elif isinstance(value, dict):
+            if "picked" in value:
+                if value["picked"] or (value.get("other") or "").strip():
+                    paths.append(path)
+                return
+            for key, inner in value.items():
+                if not (key == "type" and path.startswith("ids.")):
+                    walk(inner, f"{path}.{key}" if path else key)
+
+    walk({"personal": cv.get("personal", {}), "ids": cv.get("ids", []),
+          "experience": {"jobs": cv.get("experience", {}).get("jobs", [])}, "tradeTests": cv.get("tradeTests", []),
+          "skills": cv.get("skills", {}), "wpqs": cv.get("wpqs", []), "ibrs": cv.get("ibrs", [])}, "")
+    return paths
+
+
+def value_at(cv, path):
+    current = cv
+    for part in path.split("."):
+        if current is None:
+            return None
+        if isinstance(current, list):
+            current = (current[int(part)] if part.isdigit() and int(part) < len(current)
+                       else None if part.isdigit() else next((i for i in current if _id_key(i) == part), None))
+        elif isinstance(current, dict):
+            current = current.get(part)
+        else:
+            return None
+    return current
+
+
+def _norm(path, value):
+    """A field's value made comparable: case, spaces and punctuation don't count; a list is a set."""
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        items = list(value.get("picked", [])) + ([value["other"]] if (value.get("other") or "").strip() else [])
+        return tuple(sorted(_norm("", item) for item in items))
+    value = str(value)
+    if path == "mobile":
+        return re.sub(r"\D", "", value)[-10:]
+    if path.endswith(("firstName", "lastName")):
+        return " ".join(sorted(re.sub(r"[^a-z]+", " ", value.lower()).split()))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", value.lower()).split())
+
+
+def checked_rows(drafts, checked):
+    """[(worker, path, expected, got, result)] for every filled field of every checked BF CV the reader drafted."""
+    rows = []
+    for worker, record in checked.items():
+        draft = drafts.get(worker)
+        saved = record.get("saved")
+        if not draft or not saved:
+            continue
+        cv, fields = draft.get("bfCv") or {}, draft["extraction"]["fields"]
+        wanted = {p: value_at(saved, p) for p in field_paths(saved) if p not in NOT_SCORED}
+        if saved.get("trade"):
+            wanted["trade"] = saved["trade"]
+        if record.get("mobile"):
+            wanted["mobile"] = record["mobile"]
+        for path, expected in wanted.items():
+            got = draft.get("mobile", "") if path == "mobile" else cv.get("trade") if path == "trade" else value_at(cv, path)
+            if not _norm(path, got):
+                result = "missing"
+            elif _norm(path, got) == _norm(path, expected):
+                result = "right" if fields.get(path) == "high" else "right, marked unsure"
+            else:
+                result = "WRONG, marked sure" if fields.get(path) == "high" else "wrong, marked unsure"
+            rows.append((worker, path, expected, got, result))
+    return rows
+
+
+def group_of(path):
+    return next((name for name, pattern in GROUPS if re.match(pattern, path)), "Other")
+
+
+# ---- the halves --------------------------------------------------------------------------------------------------------
+
+def split(args):
+    """Gives every drafted worker a half, "tune" or "held"; one already given keeps it, and a new one is "held"."""
+    out = outside_repo(args.out)
+    drafts = json.loads(Path(args.drafts).read_text(encoding="utf-8"))
+    halves = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+    first = not halves
+    order = sorted(drafts, key=lambda w: hashlib.sha256(w.encode()).hexdigest())
+    for n, worker in enumerate(order):
+        if worker not in halves:
+            halves[worker] = ("tune" if n % 2 == 0 else "held") if first else "held"
+    out.write_text(json.dumps(dict(sorted(halves.items())), indent=1), encoding="utf-8")
+    counts = Counter(halves.values())
+    print(f"{counts['tune']} to tune on, {counts['held']} held out, in {out}")
+    return 0
+
+
+# ---- the report --------------------------------------------------------------------------------------------------------
+
+def _table(sheet, title, rows, labels, key):
+    sheet.append([title, "Answers", *RESULTS])
+    totals = Counter()
+    for label in labels:
+        counts = Counter(r[4] for r in rows if key(r) == label)
+        if counts:
+            totals.update(counts)
+            sheet.append([label, sum(counts.values()), *[counts[r] for r in RESULTS]])
+    sheet.append(["All", sum(totals.values()), *[totals[r] for r in RESULTS]])
+    return totals
+
+
+def _shown(value):
+    if isinstance(value, dict):
+        return ", ".join(list(value.get("picked", [])) + ([value["other"]] if value.get("other") else []))
+    return ", ".join(value) if isinstance(value, list) else "" if value is None else str(value)
+
+
+def score(args):
+    import openpyxl   # in requirements.txt
+    if not args.key and not args.checked:
+        sys.exit("Give --key, --checked or both.")
+    xlsx = outside_repo(args.xlsx)
+    drafts = json.loads(Path(args.drafts).read_text(encoding="utf-8"))
+    if args.split:
+        halves = json.loads(Path(args.split).read_text(encoding="utf-8"))
+        drafts = {w: d for w, d in drafts.items() if halves.get(w, "held") == args.half}
+    elif args.half:
+        sys.exit("--half needs --split.")
+    book = openpyxl.Workbook()
+    summary = book.active
+    summary.title = "Summary"
+    details = book.create_sheet("Details")
+    details.append(["Answer key", "Worker", "Field", "Known answer", "Reader's answer", "Result"])
+    printed = []
+    if args.key:
+        key = json.loads(Path(args.key).read_text(encoding="utf-8"))
+        rows = score_rows(drafts, key)
+        totals = _table(summary, "Known answers (" + Path(args.key).name + ")", rows, SCORED, lambda r: r[1])
+        unreadable = sum(1 for w in key if drafts.get(w, {}).get("extraction", {}).get("unreadable"))
+        summary.append(["CVs scored", sum(1 for w in key if w in drafts), "of them unreadable", unreadable])
+        summary.append([])
+        for w, f, e, g, r in rows:
+            details.append(["known", w, f, _shown(e), _shown(g), r])
+        printed.append(("known answers", totals, sum(1 for w in key if w in drafts)))
+    if args.checked:
+        checked = {}
+        for file in sorted(Path(args.checked).glob("*.json")):
+            record = json.loads(file.read_text(encoding="utf-8"))
+            checked[record.get("id") or file.stem] = record
+        rows = checked_rows(drafts, checked)
+        totals = _table(summary, "Checked BF CVs", rows, [name for name, _ in GROUPS] + ["Other"],
+                        lambda r: group_of(r[1]))
+        scored = len({r[0] for r in rows})
+        summary.append(["CVs scored", scored])
+        summary.append(["Fields that needed no change", totals["right"] + totals["right, marked unsure"]])
+        summary.append(["Wrong and marked sure", totals["WRONG, marked sure"]])
+        for w, f, e, g, r in rows:
+            details.append(["checked", w, f, _shown(e), _shown(g), r])
+        printed.append(("checked BF CVs", totals, scored))
+    summary.column_dimensions["A"].width = 30
+    for letter in "BCDEFG":
+        summary.column_dimensions[letter].width = 22
+    for letter, width in zip("ABCDEF", (12, 14, 34, 28, 28, 24)):
+        details.column_dimensions[letter].width = width
+    book.save(xlsx)
+    half = f" ({args.half} half)" if args.half else ""
+    for name, totals, scored in printed:
+        print(f"Against {name}{half}: {scored} CVs, {sum(totals.values())} answers: "
+              + ", ".join(f"{totals[r]} {r}" for r in RESULTS))
+    print(f"Report in {xlsx}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Read CVs into drafts of BlueForce's CV form, offline.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("read")
+    r.add_argument("source", nargs="?")
+    r.add_argument("--manifest")
+    r.add_argument("--out", required=True)
+    r.add_argument("--lang", default="eng+hin")
+    r.add_argument("--max-pages", type=int, default=cv_text.MAX_PAGES)
+    r.add_argument("--second", choices=("auto", "on", "off"), default="auto",
+                   help="RapidOCR beside Tesseract: when installed (auto), required (on) or never (off)")
+    r.add_argument("--first", choices=("tesseract", "rapid"), default="tesseract",
+                   help="the engine whose draft stands; the other fills what it left empty")
+    s = sub.add_parser("score")
+    s.add_argument("drafts")
+    s.add_argument("--key")
+    s.add_argument("--checked")
+    s.add_argument("--split")
+    s.add_argument("--half", choices=("tune", "held"))
+    s.add_argument("--xlsx", required=True)
+    h = sub.add_parser("split")
+    h.add_argument("drafts")
+    h.add_argument("--out", required=True)
+    args = parser.parse_args(argv)
+    return {"read": read, "score": score, "split": split}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

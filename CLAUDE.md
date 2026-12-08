@@ -69,7 +69,10 @@ and their proven specs, each with its VBA.
   until March 2027, and nothing we generate ever touches real workbooks, except the copy KRONOS
   Offline makes of a workbook Boss uploads (D87); no TEST ever uses one.
 - No model training or local-model work until the new PC arrives in March 2027 (writing the `train/` code is allowed, D124;
-  no model is downloaded or run).
+  no model is downloaded or run). One exception, **D149** (Boss, 7 Dec 2026): the CV reader may run the open Tesseract
+  OCR model on Boss's home PC; nothing is trained. Real CVs, their text, drafts and scores stay outside the repo, and no
+  CV or its text goes into an AI chat; the scores reach Claude only as totals (`docs/cv-reader-plan.md`). **D150**
+  (Boss, 7 Dec 2026) widens it: all of a worker's documents, a second open OCR engine, and later BlueForce's own server.
 - **Original model and context data (D25, standing rule; its weights rule lifted by D102).** Since D102 (Boss,
   19 Nov 2026) the model may start from a small open-weight model (Apache 2.0 or MIT licence, at most about 7 billion
   parameters, tuned with LoRA, run offline on the new PC), built beside our own model trained from zero (at most about
@@ -111,6 +114,7 @@ and their proven specs, each with its VBA.
 - `docs/known-gaps.md`: what the dry run of KRONOS Offline version 6 on the real samples found, to fix later (D125).
 - `docs/kronos-storage-plan.md`: the new PC's 300 GB, KRONOS's home from March 2027: the layout, budgets, rules
   and monthly report (item 8, D91; the reference files follow it, D92).
+- `docs/cv-reader-plan.md`: the CV reader for BlueForce's Digitize CV step (D149).
 
 ## Repo layout
 
@@ -162,6 +166,11 @@ packaging/           kronos.spec: the PyInstaller spec for KRONOS.exe (D79); the
                      three servers, licences/), offline_pins.json (the downloads, by SHA-256) and web/; its CI is
                      build-offline.yml, its test tools are in offline_test/
 web/                 KRONOS Offline's page: index.html, styles.css, app.js, worker.js (Pyodide), logo.svg (D86)
+reader/              the CV reader (D149, D150): cv_text.py (PDF, photo, Word to masked text, page kinds and checked facts;
+                     Tesseract), cv_fields.py (text to BlueForce's CV form with a confidence per field, checked across the
+                     worker's documents), cv_read.py (the command line: read, split into halves, score),
+                     ocr_rapid.py (the optional second engine, RapidOCR, D151);
+                     its dependencies are in requirements-reader.txt and, optional, requirements-reader-ocr2.txt
 train/               code only, no model loaded or downloaded (D124): prompts.py, make_dataset.py (the chat dataset from data/verified
                      and `vclc datagen`, into the git-ignored dist/train), grammar_gbnf.py + vcl.gbnf (VCL's grammar for llama.cpp, D127),
                      gbnf_check.py, qlora_train.py and export_model.py (the tuning run and the 4-bit export, never run, D128)
@@ -490,6 +499,16 @@ Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
    `vclc drive init/report/check`, S2 KRONOS saving into `work` (with KRONOS Offline Phase 3), S3 the simulator and
    memory writing to the drive, S4 the day-one kit; from March, S5 to S8. Needed from Boss in March: the drive
    letter, the graphics card, IT's answers and backup.
+
+9. **The CV reader** (Boss, 7 Dec 2026; `docs/cv-reader-plan.md`, D149): `python reader/cv_read.py read ...` turns CVs
+   into drafts of BlueForce's CV form on Boss's home PC, offline; `score` measures them against known answers. D150
+   phases 1 to 3 are done (7 Dec 2026): checked answers from Server Test's Digitize page and fixed halves, the reader
+   checking the CV against the worker's ID documents, and BlueForce's own flags on Digitize; RapidOCR reads beside
+   Tesseract and fills what it missed, never as sure (D151: tune half 70 of 109 right, held 71 of 110, wrong and sure
+   unchanged); phase 4 is done too (D152: the master-list checker, `data/verified/c185`, and the trade and BlueForce
+   words in the glossary); phase 5 (a reading service) follows. Next in
+   March 2027: try a small open vision model on the same answers, and keep the better reader; tune only once a few
+   hundred checked CVs exist.
 
 Update this section at the end of every session, and keep `docs/kgc-kronos-context.md` (the
 context file Boss gives to other Claude chats) in step with it: edit its sections 1 to 12 by hand,
