@@ -102,7 +102,9 @@ In this order; each phase is its own change.
    certificates too. **Done (7 Dec 2026)** in Server Test's patches (the BlueForce repo is unchanged): the saved record
    keeps the reader's confidences and the checker's "Looks right" and edits (BlueForce's `CheckedFields`).
 4. **A master-list checker** for the onboarding team: a proven recipe that marks, in the workbook, the rows the import
-   would refuse.
+   would refuse. **Done (8 Dec 2026, D151):** `data/verified/c185` writes a "To fix" column (refusals and rows typed
+   twice) and changes nothing else; the glossary holds the trades and BlueForce's words. On Boss's PC, totals only: 81
+   rows noted in 14 seconds, the same 37 refusal reasons as the converter and one more (a date typed with two dots).
 5. **A reading service** (`reader/cv_service.py`): `POST /read` gives `{bfCv, extraction}` in BlueForce's
    `AiExtraction` shape, `POST /checked` keeps a checked answer. First for Server Test on Boss's PC; then on BlueForce's
    server PC once its Windows is upgraded, with a hand-over note for BlueForce's developer.

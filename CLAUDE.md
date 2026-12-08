@@ -501,7 +501,8 @@ Next, in order (`docs/vcl-mvp-plan.md` calls them items 4, 5, 5b, 6-7 and 9):
    phases 1 to 3 are done (7 Dec 2026): checked answers from Server Test's Digitize page and fixed halves, the reader
    checking the CV against the worker's ID documents, and BlueForce's own flags on Digitize; RapidOCR reads beside
    Tesseract and fills what it missed, never as sure (D150: tune half 70 of 109 right, held 71 of 110, wrong and sure
-   unchanged); phase 4 (a master-list checker) and 5 (a reading service) follow. Next in
+   unchanged); phase 4 is done too (D151: the master-list checker, `data/verified/c185`, and the trade and BlueForce
+   words in the glossary); phase 5 (a reading service) follows. Next in
    March 2027: try a small open vision model on the same answers, and keep the better reader; tune only once a few
    hundred checked CVs exist.
 
