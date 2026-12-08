@@ -1,4 +1,4 @@
-# The CV reader (D148)
+# The CV reader (D149)
 
 Boss, 7 Dec 2026: KRONOS learns BlueForce's "Digitize CV" step. Today a person looks at a worker's CV and types it into
 BlueForce's standard CV form (the BF CV). The reader does the first pass: it fills in the form and says how sure it is
@@ -22,7 +22,7 @@ of each field, and a person checks it.
   before anything is written to disk. This works on what was read: a number the OCR garbled (a letter among the digits,
   or split over two lines) can slip through, so the text folder is personal data all the same.
 - Tests, examples and documents in this repo use invented CVs only.
-- Nothing is trained (D124's rule stands except for running the OCR model, D148).
+- Nothing is trained (D124's rule stands except for running the OCR model, D149).
 
 ## Parts
 
@@ -31,7 +31,7 @@ of each field, and a person checks it.
 | `reader/cv_text.py` | A PDF, photo, Word or text file to page text with a reading confidence; masks identity numbers |
 | `reader/cv_fields.py` | Text to a BF CV draft (the shape of BlueForce's `domain/bfCv.ts`), with `high`, `low` or `missing` per field, as `domain/aiExtraction.ts` |
 | `reader/cv_read.py` | `read` makes drafts for a list of CVs; `score` compares drafts with known answers and writes an Excel report |
-| `reader/ocr_rapid.py` | The optional second engine, RapidOCR (D150): `read --second auto/on/off` |
+| `reader/ocr_rapid.py` | The optional second engine, RapidOCR (D151): `read --second auto/on/off` |
 
 ## Running it
 
@@ -61,7 +61,7 @@ wrong (23 of them marked sure), 57 not found. Name 17 of 40, birth date 18 of 30
 passport ending 7 of 8, Aadhaar ending 3 of 28 (it is mostly on the ID card, not in the CV), processes 7 of 33 exactly
 (20 CVs list more than the master list, which is no perfect answer key).
 
-## Next (D149, Boss's answers of 7 Dec 2026)
+## Next (D150, Boss's answers of 7 Dec 2026)
 
 In this order; each phase is its own change.
 
@@ -89,7 +89,7 @@ In this order; each phase is its own change.
    ID numbers are "sure" only when two documents agree or a check digit passes. Against the master list: tune half 54
    to 65 of 109 right, wrong and sure 10 to 3, not found 30 to 17; held half 59 to 68 of 110, wrong and sure 13 to 7,
    not found 27 to 14 (Aadhaar ending 3 to 16 of 28). A twelve-digit run in any spacing that passes the Verhoeff check
-   is masked too. **RapidOCR, done (7 Dec 2026, D150):** after Boss's yes, 14 wheels pinned in
+   is masked too. **RapidOCR, done (7 Dec 2026, D151):** after Boss's yes, 14 wheels pinned in
    `requirements-reader-ocr2.txt`; `reader/ocr_rapid.py` reads the same upright pictures; Tesseract's draft stands and
    RapidOCR's fills only what it left empty, never as sure (`cv_fields.combine`); a check digit either engine read
    counts for both. On this PC ONNX Runtime needs a newer C++ runtime than Windows has, so the newer msvcp140.dll inside
@@ -102,7 +102,7 @@ In this order; each phase is its own change.
    certificates too. **Done (7 Dec 2026)** in Server Test's patches (the BlueForce repo is unchanged): the saved record
    keeps the reader's confidences and the checker's "Looks right" and edits (BlueForce's `CheckedFields`).
 4. **A master-list checker** for the onboarding team: a proven recipe that marks, in the workbook, the rows the import
-   would refuse. **Done (8 Dec 2026, D151):** `data/verified/c185` writes a "To fix" column (refusals and rows typed
+   would refuse. **Done (8 Dec 2026, D152):** `data/verified/c185` writes a "To fix" column (refusals and rows typed
    twice) and changes nothing else; the glossary holds the trades and BlueForce's words. On Boss's PC, totals only: 81
    rows noted in 14 seconds, the same 37 refusal reasons as the converter and one more (a date typed with two dots).
 5. **A reading service** (`reader/cv_service.py`): `POST /read` gives `{bfCv, extraction}` in BlueForce's
@@ -115,4 +115,4 @@ In this order; each phase is its own change.
    better reader stays.
 2. Only when a few hundred drafts have been checked by a person: tune with LoRA on them, offline (D25).
 3. Worker ID documents go on that PC only if the company allows it (D91 covers KGC's work data, not this). The reading
-   service itself can run on BlueForce's own server PC (D149), where the documents already are.
+   service itself can run on BlueForce's own server PC (D150), where the documents already are.

@@ -1,7 +1,7 @@
 # The KRONOS glossary: welding, pressure-vessel, estimation and shop words (D133, E1)
 
 In-house (D25): written by Claude through our pipeline from the words KGC's own documents use (the survey,
-`docs/kgc-documents.md`), and, from D151, the words of BlueForce's workers and their trades (English and Hindi), for
+`docs/kgc-documents.md`), and, from D152, the words of BlueForce's workers and their trades (English and Hindi), for
 Boss to read and correct. **It is for understanding requests, never for answers:** KRONOS
 uses it to match the words a person types to the recipes it already has (the recipe finder, `compiler/kronos_finder.py`)
 and, from March 2027, to teach the model KGC's way of writing requests. No number, rule or code value here is used in a

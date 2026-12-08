@@ -1,4 +1,4 @@
-# The CV reader's optional second OCR engine (D149): RapidOCR, PaddleOCR's models through ONNX Runtime, on the CPU.
+# The CV reader's optional second OCR engine (D150): RapidOCR, PaddleOCR's models through ONNX Runtime, on the CPU.
 # Apache 2.0 and MIT. Its models come inside rapidocr_onnxruntime's wheel: nothing is downloaded at run time.
 # Boss's yes to the download: 7 Dec 2026 (14 wheels, 93.5 MB). Windows 64-bit, Python 3.11 wheels only.
 # Install apart, with no dependency lookup (rapidocr_onnxruntime names opencv-python; the headless build is the same

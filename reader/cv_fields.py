@@ -1,4 +1,4 @@
-"""CV text to a draft of BlueForce's standard CV form, the BF CV (D148).
+"""CV text to a draft of BlueForce's standard CV form, the BF CV (D149).
 
 The draft has the shape of BlueForce's `domain/bfCv.ts`, and every field says how sure the reader is, as
 `domain/aiExtraction.ts` does: "high", "low" (look at it) or "missing". Written rules only, no model. A value is
@@ -425,7 +425,7 @@ def find_jobs(lines, draft):
     return jobs
 
 
-# ---- the worker's other documents (D149) -----------------------------------------------------------------------------
+# ---- the worker's other documents (D150) -----------------------------------------------------------------------------
 
 GENDER_WORDS = (("Female", r"\bfemale\b|महिला|स्त्री"), ("Male", r"\bmale\b|पुरुष"))
 
@@ -526,7 +526,7 @@ def evidence(pages):
 
 
 def cross_check(cv, draft, found):
-    """'Sure' only when two documents agree or a check digit passes (D149); otherwise 'look at it'. Fills what the CV
+    """'Sure' only when two documents agree or a check digit passes (D150); otherwise 'look at it'. Fills what the CV
     lacks from the ID documents, never sure from one document alone."""
     personal = cv["personal"]
     cards, passports = found["cards"], [f for f in found["passport"] if f.get("checked")]
@@ -653,7 +653,7 @@ def extract(pages):
 
 
 def combine(first, second):
-    """One draft from two OCR engines' readings of the same pages (D149). `first` stands; what it left empty is taken
+    """One draft from two OCR engines' readings of the same pages (D150). `first` stands; what it left empty is taken
     from `second`, and never as sure: two engines reading the same page are not two documents agreeing."""
     if not second or second.get("unreadable"):
         return first

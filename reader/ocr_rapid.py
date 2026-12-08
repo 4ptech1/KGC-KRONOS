@@ -1,4 +1,4 @@
-"""The CV reader's optional second OCR engine (D149): RapidOCR, PaddleOCR's models through ONNX Runtime, on the CPU.
+"""The CV reader's optional second OCR engine (D150): RapidOCR, PaddleOCR's models through ONNX Runtime, on the CPU.
 
 Installed apart (requirements-reader-ocr2.txt, pinned by SHA-256); its models come inside its wheel, so nothing is
 downloaded at run time. The reader works with Tesseract alone when it is missing.

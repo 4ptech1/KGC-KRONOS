@@ -1,4 +1,4 @@
-"""The CV reader's command line (D148, docs/cv-reader-plan.md).
+"""The CV reader's command line (D149, docs/cv-reader-plan.md).
 
     python reader/cv_read.py read --manifest cvs.json --out DIR      {"<worker>": ["<file>", ...]} -> DIR/drafts.json
     python reader/cv_read.py read FILE_OR_FOLDER --out DIR           one draft per file
@@ -7,7 +7,7 @@
     python reader/cv_read.py split DIR/drafts.json --out split.json
 
 `--key` holds what is known about each worker (a master list); `--checked` holds BF CVs a person checked, one
-<worker>.json each ({"saved": <BF CV>, "mobile": "..."}): every field of them is scored (D149). `split` gives each
+<worker>.json each ({"saved": <BF CV>, "mobile": "..."}): every field of them is scored (D150). `split` gives each
 worker a half once and for all, "tune" or "held"; workers new to it go to "held". Rules are tuned on "tune" only, and
 "held" is scored at the end of a round, as data/eval is for the recipes.
 
@@ -207,7 +207,7 @@ def score_rows(drafts, key):
     return rows
 
 
-# ---- checked answers (D149) ------------------------------------------------------------------------------------------
+# ---- checked answers (D150) ------------------------------------------------------------------------------------------
 
 NOT_SCORED = {"personal.nationality"}   # the form starts with "Indian": a match says nothing about the reader
 GROUPS = (("Name", r"personal\.(firstName|lastName)$"), ("Birth date and gender", r"personal\.(dateOfBirth|gender)$"),

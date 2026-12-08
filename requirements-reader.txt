@@ -1,4 +1,4 @@
-# The CV reader's one extra package (D148): it opens PDFs. Install with requirements.txt:
+# The CV reader's one extra package (D149): it opens PDFs. Install with requirements.txt:
 #   python -m pip install --require-hashes -r requirements.txt -r requirements-reader.txt
 # Tesseract 5 (the OCR program, with the eng, hin and osd language files) is installed apart.
 # The hashes are the Windows 64-bit and Linux 64-bit wheels.

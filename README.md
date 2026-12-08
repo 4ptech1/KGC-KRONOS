@@ -447,7 +447,7 @@ Dataset count: 150 proven pairs of the planned 150: 135 in `data/verified/` and 
   Claude Code can't reach Anthropic, and stops the whole claude.cmd process tree on Windows. Checked against the real
   Claude Code 2.1.337 on Boss's PC; the Windows CI job is now `claude-check`. Settings saved with Codex move over by
   themselves. `AGENTS.md` is retired: Codex's helper role has ended.
-- **2026-12-07:** The CV reader (D148, `docs/cv-reader-plan.md`): `reader/` turns a worker's CV (PDF, photo or Word)
+- **2026-12-07:** The CV reader (D149, `docs/cv-reader-plan.md`): `reader/` turns a worker's CV (PDF, photo or Word)
   into a draft of BlueForce's CV form with a confidence per field, offline, with Tesseract for scans. Aadhaar, PAN,
   passport and account numbers are masked before anything is written, it refuses to write inside the repo, and its
   tests use invented CVs only.

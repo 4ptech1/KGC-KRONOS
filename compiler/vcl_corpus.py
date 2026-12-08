@@ -43,7 +43,7 @@ SETS = ("verified", "eval")
 REGISTERS = ("bom", "grn", "weld_log", "nde", "ncr", "itp", "welder_quals", "calibration", "consumables",
              "material_certs", "wps_pqr", "dispatch", "job_tracker",
              "wps", "estimation", "enquiry", "estimate_sheet", "proposal",   # KGC's own documents (D105, D137)
-             "worker_list")                                                  # BlueForce's onboarding list (D151)
+             "worker_list")                                                  # BlueForce's onboarding list (D152)
 # the plan for 150 tasks (VEP 0.6): 100 basic, 30 with the item 2 ops, 20 BUILDs
 QUOTAS = {"flag": 30, "summarise": 25, "reconcile": 20, "clean": 15, "rebuild": 10,
           "files": 12, "sheets_formulas": 10, "find_filter": 8, "build": 20,

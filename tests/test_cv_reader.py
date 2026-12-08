@@ -1,4 +1,4 @@
-"""The CV reader (D148): reader/cv_text.py, cv_fields.py and cv_read.py.
+"""The CV reader (D149): reader/cv_text.py, cv_fields.py and cv_read.py.
 
 Every person, number and company here is invented. The PDF tests need pypdfium2 (requirements-reader.txt), and the
 scan test needs Tesseract too; a machine without them skips those tests.
@@ -164,7 +164,7 @@ class Fields(unittest.TestCase):
         a = p["permanentAddress"]
         self.assertEqual((a["locality"], a["postOffice"], a["district"], a["state"], a["pincode"]),
                          ("Demopur", "Mockgaon", "Testabad", "Uttar Pradesh", "999001"))
-        # D149: a CV alone is never sure of who the person is; an ID document that agrees makes it sure.
+        # D150: a CV alone is never sure of who the person is; an ID document that agrees makes it sure.
         self.assertEqual(self.sure["personal.firstName"], "low")
         self.assertEqual(self.result["mobile"], "9000012345")
 
@@ -204,7 +204,7 @@ class Fields(unittest.TestCase):
                 "This certifies that Sample Tester passed a made-up welding test.\n" + "Filler words here. " * 10)
         result = cv_fields.extract(pages(text, "ocr", 95))
         self.assertEqual(result["bfCv"]["personal"]["lastName"], "Tester")
-        self.assertEqual(result["fields"]["personal.firstName"], "low")   # no ID document agrees (D149)
+        self.assertEqual(result["fields"]["personal.firstName"], "low")   # no ID document agrees (D150)
 
     def test_a_name_seen_once_on_a_scan_is_not_sure(self):
         result = cv_fields.extract(pages("Name: Sample Tester\n" + "Filler words here. " * 12, "ocr", 95))
@@ -230,7 +230,7 @@ class Fields(unittest.TestCase):
 
 
 class Documents(unittest.TestCase):
-    """D149: the worker's other documents check the CV; checked numbers and passport lines make a field sure."""
+    """D150: the worker's other documents check the CV; checked numbers and passport lines make a field sure."""
 
     def test_checksums(self):
         self.assertTrue(cv_text.verhoeff_ok("234567890124"))
@@ -354,7 +354,7 @@ class Files(unittest.TestCase):
 
 
 class SecondEngine(unittest.TestCase):
-    """RapidOCR beside Tesseract (D149): it fills only what the first reading left empty, never as sure."""
+    """RapidOCR beside Tesseract (D150): it fills only what the first reading left empty, never as sure."""
 
     def test_it_fills_only_what_the_first_left_empty_and_never_as_sure(self):
         read = cv_fields.extract(pages(CV))
@@ -438,7 +438,7 @@ class CommandLine(unittest.TestCase):
             key = {"w1": {"name": "Tester Sample Kumar", "dateOfBirth": "1991-03-06", "mobile": "9000012345",
                           "processes": ["SMAW", "GTAW"], "aadhaarLast4": "0123"}}
             rows = {r[1]: r[4] for r in cv_read.score_rows(drafts, key)}
-            # D149: name, birth date and ID numbers are sure only when another document or a check digit agrees.
+            # D150: name, birth date and ID numbers are sure only when another document or a check digit agrees.
             self.assertEqual(rows, {"name": "right, marked unsure", "dateOfBirth": "wrong, marked unsure",
                                     "mobile": "right", "processes": "right", "aadhaarLast4": "right, marked unsure"})
 

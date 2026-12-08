@@ -1,4 +1,4 @@
-"""A worker's document to text (D148, D149): PDF, photo, Word or plain text, with identity numbers masked.
+"""A worker's document to text (D149, D150): PDF, photo, Word or plain text, with identity numbers masked.
 
 A PDF page that carries its own text is read from it. A scanned page, or a photo, goes to Tesseract on this PC: it is
 first turned upright (Tesseract's orientation check), a small photo is enlarged, the language follows the script the
