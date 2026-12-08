@@ -265,6 +265,10 @@ The checks pass on Windows too (D146, 6 Dec 2026: Boss's PC, Python 3.11 from py
 `dist/*.bas` with Windows line endings: Git sees the same content, and `git restore dist` clears `git status`.
 The checks run in PowerShell and cmd as well as Git Bash: `vclc` and the validator expand `specs/*.vcl` themselves.
 
+KRONOS Offline's Python server (`serve.py`) answers in HTTP/1.1 and keeps a connection open (D148, 6 Dec 2026): with HTTP/1.0
+each of the page's files took a new connection, and on Windows a burst of them now and then failed, so Python could not start after
+Cancel (4 of 300 in a Windows stress run; none with keep-alive). A test checks that every server answers 100 requests on one connection.
+
 **KRONOS always uses Claude Code (D147, Boss, 6 Dec 2026; the company and IT approved Claude).** `ClaudeAI` in
 `compiler/kronos_ai.py` replaced `CodexAI`: `claude -p --output-format stream-json --verbose --tools ""
 --no-session-persistence --safe-mode --strict-mcp-config --disable-slash-commands --permission-prompts none`, the prompt

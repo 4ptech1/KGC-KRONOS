@@ -132,6 +132,13 @@ Also keep:
   change to BlueForce's four files beyond the name, the port and the version line. `serve.mjs` and `serve.ps1` never
   had the weakness: Node.js and Windows take in every connection at once. BlueForce's own `serve.py` has it, on a PC
   with Python and no Node.js.
+- **The third finding (D148): `serve.py` keeps a connection open for the next request.** Python's server spoke HTTP/1.0,
+  so each of the 60 or so files Python's start loads took a new connection. On Windows a burst of new connections now
+  and then fails (`net::ERR_NO_BUFFER_SPACE`), and one failed download stops Python's start for good ("could not
+  start" until a reload): after Cancel, 4 of 300 restarts in a stress run on GitHub's Windows machines, none of 150
+  with `serve.mjs` or with `serve.py` in HTTP/1.1. Its handler now has `protocol_version = 'HTTP/1.1'`,
+  `disable_nagle_algorithm = True` (or each answer on an open connection waits about 40 ms, 200 ms on Windows) and
+  `timeout = 60`. A test asks every server for 100 files on one connection: none may close it, and all within 3 s.
 - **How the tests keep both.** A stand-in in `tests/test_offline.py` (`OneAnswerAtATime`) answers the way `serve.ps1`
   does, on any computer: every request is taken in at once, and one loop answers them in the order they came. The
   page test runs through it on every browser (the page's old loader hangs on it), and on Windows through `serve.ps1`
