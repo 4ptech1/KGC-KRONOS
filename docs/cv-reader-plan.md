@@ -113,6 +113,23 @@ In this order; each phase is its own change.
    35 pages, the same flags as the batch, 0 errors) and sends the checked CV on "Mark work-ready". The hand-over note is
    `docs/cv-reader-service.md`.
 
+## Reading more from each CV (8 Dec 2026, D155)
+
+Server Test's profiles were empty under Experience and Certification: a profile holds only the master list's facts until
+someone marks the worker work-ready, and the reader's drafts were used only on Digitize. The profile now shows them,
+marked as not checked, and the rules read more: jobs inside a work-experience section need no company word and give the
+city and role; "since", "onwards" and "From / To" lines are read; a service letter that names the company marks the job;
+schooling is read; certificates written in the CV are read; a worker with documents and no CV gets a draft of identity
+documents and certificates only; a certificate no longer gets a default welding mode, progression or plate or pipe.
+
+Totals on the same 40 CVs, before and after: workers with experience 26 to 27, job rows 84 to 104, jobs with a city 0 to
+24, with a role 76 to 87, with a service letter 0 to 11, workers with schooling 0 to 14, WPQ rows 25 to 25. Against the
+master list, wrong and sure stayed at 3 (tune) and 7 (held). `cv_read.py coverage` prints these counts, and `score
+--totals` the count for each field; the score now includes years of experience and IBR.
+
+A CV that says only "5 years at ..." with no dates still gives no job: BlueForce needs a start date. Training waits for
+March 2027 and a few hundred checked CVs; each "Mark work-ready" adds one.
+
 ## From March 2027 (the new PC)
 
 1. Try a small open vision model (Apache 2.0 or MIT, at most about 7 billion parameters, D102) on the same answers; the

@@ -5,6 +5,8 @@
     python reader/cv_read.py score DIR/drafts.json --key answers.json --xlsx DIR/scores.xlsx
     python reader/cv_read.py score DIR/drafts.json --checked CHECKED_DIR --split split.json --half tune --xlsx ...
     python reader/cv_read.py split DIR/drafts.json --out split.json
+    python reader/cv_read.py score DIR/drafts.json --key answers.json --totals      the counts only, no report
+    python reader/cv_read.py coverage DIR/drafts.json                              how many drafts hold each list
 
 `--key` holds what is known about each worker (a master list); `--checked` holds BF CVs a person checked, one
 <worker>.json each ({"saved": <BF CV>, "mobile": "..."}): every field of them is scored (D150). `split` gives each
@@ -12,7 +14,9 @@ worker a half once and for all, "tune" or "held"; workers new to it go to "held"
 "held" is scored at the end of a round, as data/eval is for the recipes.
 
 DIR must be outside this repo: drafts and text come from people's CVs and are never committed. The text of each file
-(identity numbers already masked) is kept in DIR/text, so a change to the rules needs no second OCR run.
+(identity numbers already masked) is kept in DIR/text, so a change to the rules needs no second OCR run;
+`read --cache DIR2` keeps it in DIR2 instead, so a trial run beside DIR reuses it. `score --totals` and `coverage` print
+counts only, never a value: they are what may reach an AI chat.
 Exit code 1 when a file could not be read (the others are still done).
 """
 import argparse
@@ -98,7 +102,8 @@ def read_one(files, cache, exe, lang, max_pages, rapid=False, first="tesseract")
         result = cv_fields.combine(*((result, other) if first == "tesseract" else (other, result)))
     extraction = {"at": dt.datetime.now().isoformat(timespec="seconds"), "engine": ENGINE, "pagesRead": len(pages),
                   "ocr": ["Tesseract", "RapidOCR"] if rapid else ["Tesseract"],
-                  "fields": result["fields"], **({"unreadable": True} if result["unreadable"] else {})}
+                  "fields": result["fields"], **({"unreadable": True} if result["unreadable"] else {}),
+                  **({"source": result["source"]} if result.get("source") else {})}
     return {"bfCv": result["bfCv"], "mobile": result["mobile"], "extraction": extraction,
             "files": [Path(f).name for f in files], "pageCount": count, "problems": problems}
 
@@ -134,7 +139,8 @@ def engines(lang="eng+hin", second="auto"):
 
 def read(args):
     out = outside_repo(args.out)
-    cache = out / "text"
+    cache = outside_repo(args.cache) if args.cache else out / "text"
+    out.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     exe, lang, rapid = engines(args.lang, args.second)
     if exe and args.second == "on" and not rapid:
@@ -154,12 +160,33 @@ def read(args):
 
 # ---- scoring ---------------------------------------------------------------------------------------------------------
 
-SCORED = ("name", "dateOfBirth", "mobile", "trade", "processes", "aadhaarLast4", "passportLast4")
+SCORED = ("name", "dateOfBirth", "mobile", "trade", "processes", "aadhaarLast4", "passportLast4", "experienceYears",
+          "ibr")
 RESULTS = ("right", "right, marked unsure", "wrong, marked unsure", "WRONG, marked sure", "missing")
 
 
 def _words(name):
     return sorted(re.sub(r"[^a-z]+", " ", str(name).lower()).split())
+
+
+def years_of(jobs, today=None):
+    """The years the jobs cover together, overlaps counted once, to one decimal; a job with no end runs to today."""
+    today = today or dt.date.today()
+    spans = []
+    for job in jobs:
+        try:
+            start = dt.date.fromisoformat(job.get("start") or "")
+            end = dt.date.fromisoformat(job["end"]) if job.get("end") else today
+        except ValueError:
+            continue
+        spans.append((start, min(end, today)))
+    days, reached = 0, dt.date.min
+    for start, end in sorted(spans):
+        start = max(start, reached)
+        if end > start:
+            days += (end - start).days
+            reached = end
+    return round(days / 365.25, 1)
 
 
 def answer_of(draft, field):
@@ -177,6 +204,10 @@ def answer_of(draft, field):
         return cv.get("trade", ""), fields.get("trade")
     if field == "processes":
         return cv.get("skills", {}).get("processes", {}).get("picked", []), fields.get("skills.processes")
+    if field == "experienceYears":
+        return years_of(cv.get("experience", {}).get("jobs", [])), None
+    if field == "ibr":
+        return ("Yes" if cv.get("ibrs") else ""), None
     kind = "Aadhaar" if field == "aadhaarLast4" else "Passport"
     found = next((i["last4"] for i in cv.get("ids", []) if i["type"] == kind), "")
     return found, fields.get(f"ids.{kind}.last4")
@@ -187,6 +218,8 @@ def same(field, expected, got):
         return _words(expected) == _words(got)
     if field == "processes":
         return set(expected) == set(got)
+    if field == "experienceYears":   # a master list's round number: within a year, or a fifth of it
+        return abs(float(expected) - float(got)) <= max(1.0, 0.2 * float(expected))
     return str(expected) == str(got)
 
 
@@ -207,6 +240,8 @@ def score_rows(drafts, key):
         if not draft:
             continue
         for field in SCORED:
+            if field == "ibr" and answers.get(field) == "No" and not answer_of(draft, field)[0]:
+                continue   # no IBR claimed and none held: nothing to judge
             if answers.get(field):
                 result, got = judge(field, answers[field], draft)
                 rows.append((worker, field, answers[field], got, result))
@@ -218,7 +253,7 @@ def score_rows(drafts, key):
 NOT_SCORED = {"personal.nationality"}   # the form starts with "Indian": a match says nothing about the reader
 GROUPS = (("Name", r"personal\.(firstName|lastName)$"), ("Birth date and gender", r"personal\.(dateOfBirth|gender)$"),
           ("Address", r"personal\.(permanent|current)Address\."), ("Mobile", r"mobile$"), ("Trade", r"trade$"),
-          ("ID proof", r"ids\."), ("Skills", r"skills\."), ("Jobs", r"experience\."),
+          ("ID proof", r"ids\."), ("Skills", r"skills\."), ("Jobs", r"experience\."), ("Education", r"education\."),
           ("Certificates", r"(tradeTests|wpqs|ibrs)\."))
 
 
@@ -227,7 +262,8 @@ def _id_key(item):
 
 
 def field_paths(cv):
-    """Every filled field of a BF CV as a path, as BlueForce's fieldPaths (domain/aiExtraction.ts) names them."""
+    """Every filled field of a BF CV as a path, as BlueForce's fieldPaths (domain/aiExtraction.ts) names them, and the
+    education rows BlueForce keeps beside them."""
     paths = []
 
     def walk(value, path):
@@ -250,7 +286,9 @@ def field_paths(cv):
 
     walk({"personal": cv.get("personal", {}), "ids": cv.get("ids", []),
           "experience": {"jobs": cv.get("experience", {}).get("jobs", [])}, "tradeTests": cv.get("tradeTests", []),
-          "skills": cv.get("skills", {}), "wpqs": cv.get("wpqs", []), "ibrs": cv.get("ibrs", [])}, "")
+          "skills": cv.get("skills", {}), "wpqs": cv.get("wpqs", []), "ibrs": cv.get("ibrs", []),
+          "education": [{k: v for k, v in item.items() if k not in ("id", "fileName")}
+                        for item in cv.get("education") or []]}, "")
     return paths
 
 
@@ -314,6 +352,40 @@ def group_of(path):
     return next((name for name, pattern in GROUPS if re.match(pattern, path)), "Other")
 
 
+# ---- coverage ----------------------------------------------------------------------------------------------------------
+
+def coverage_of(drafts):
+    """How many drafts hold each list, and how many rows: counts only, nothing read from any file."""
+    counts = Counter({"drafts": 0, "unreadable": 0, "from documents only": 0})
+    names = ("experience", "trade test", "WPQ", "IBR", "education")
+    for name in names:
+        counts.update({name: 0, f"{name} rows": 0})
+    counts.update({f"jobs with a {key}": 0 for key in ("role", "city", "country", "service certificate")})
+    for draft in drafts.values():
+        counts["drafts"] += 1
+        extraction = draft.get("extraction", {})
+        if extraction.get("unreadable"):
+            counts["unreadable"] += 1
+            continue
+        counts["from documents only"] += extraction.get("source") == "documents"
+        cv = draft.get("bfCv") or {}
+        jobs = cv.get("experience", {}).get("jobs", [])
+        for name, rows in zip(names, (jobs, cv.get("tradeTests"), cv.get("wpqs"), cv.get("ibrs"), cv.get("education"))):
+            if rows:
+                counts[name] += 1
+                counts[f"{name} rows"] += len(rows)
+        for key in ("role", "city", "country"):
+            counts[f"jobs with a {key}"] += sum(1 for job in jobs if job.get(key))
+        counts["jobs with a service certificate"] += sum(1 for job in jobs if job.get("serviceCertificate"))
+    return counts
+
+
+def coverage(args):
+    for name, count in coverage_of(_drafts_of(args)).items():
+        print(f"{name}: {count}")
+    return 0
+
+
 # ---- the halves --------------------------------------------------------------------------------------------------------
 
 def split(args):
@@ -352,17 +424,26 @@ def _shown(value):
     return ", ".join(value) if isinstance(value, list) else "" if value is None else str(value)
 
 
+def _drafts_of(args):
+    """The drafts, or the half of them --split and --half ask for."""
+    drafts = json.loads(Path(args.drafts).read_text(encoding="utf-8"))
+    if args.half and not args.split:
+        sys.exit("--half needs --split.")
+    if args.split:
+        halves = json.loads(Path(args.split).read_text(encoding="utf-8"))
+        drafts = {w: d for w, d in drafts.items() if halves.get(w, "held") == args.half}
+    return drafts
+
+
 def score(args):
     import openpyxl   # in requirements.txt
     if not args.key and not args.checked:
         sys.exit("Give --key, --checked or both.")
-    xlsx = outside_repo(args.xlsx)
-    drafts = json.loads(Path(args.drafts).read_text(encoding="utf-8"))
-    if args.split:
-        halves = json.loads(Path(args.split).read_text(encoding="utf-8"))
-        drafts = {w: d for w, d in drafts.items() if halves.get(w, "held") == args.half}
-    elif args.half:
-        sys.exit("--half needs --split.")
+    if not args.xlsx and not args.totals:
+        sys.exit("Give --xlsx, --totals or both.")
+    xlsx = outside_repo(args.xlsx) if args.xlsx else None
+    drafts = _drafts_of(args)
+    by_field = []
     book = openpyxl.Workbook()
     summary = book.active
     summary.title = "Summary"
@@ -373,6 +454,7 @@ def score(args):
         key = json.loads(Path(args.key).read_text(encoding="utf-8"))
         rows = score_rows(drafts, key)
         totals = _table(summary, "Known answers (" + Path(args.key).name + ")", rows, SCORED, lambda r: r[1])
+        by_field += [(name, Counter(r[4] for r in rows if r[1] == name)) for name in SCORED]
         unreadable = sum(1 for w in key if drafts.get(w, {}).get("extraction", {}).get("unreadable"))
         summary.append(["CVs scored", sum(1 for w in key if w in drafts), "of them unreadable", unreadable])
         summary.append([])
@@ -387,6 +469,8 @@ def score(args):
         rows = checked_rows(drafts, checked)
         totals = _table(summary, "Checked BF CVs", rows, [name for name, _ in GROUPS] + ["Other"],
                         lambda r: group_of(r[1]))
+        by_field += [(name, Counter(r[4] for r in rows if group_of(r[1]) == name))
+                     for name in [name for name, _ in GROUPS] + ["Other"]]
         scored = len({r[0] for r in rows})
         summary.append(["CVs scored", scored])
         summary.append(["Fields that needed no change", totals["right"] + totals["right, marked unsure"]])
@@ -399,12 +483,18 @@ def score(args):
         summary.column_dimensions[letter].width = 22
     for letter, width in zip("ABCDEF", (12, 14, 34, 28, 28, 24)):
         details.column_dimensions[letter].width = width
-    book.save(xlsx)
+    if xlsx:
+        book.save(xlsx)
     half = f" ({args.half} half)" if args.half else ""
     for name, totals, scored in printed:
         print(f"Against {name}{half}: {scored} CVs, {sum(totals.values())} answers: "
               + ", ".join(f"{totals[r]} {r}" for r in RESULTS))
-    print(f"Report in {xlsx}")
+    if args.totals:
+        for name, counts in by_field:
+            if counts:
+                print(f"  {name}: {sum(counts.values())} answers: " + ", ".join(f"{counts[r]} {r}" for r in RESULTS))
+    if xlsx:
+        print(f"Report in {xlsx}")
     return 0
 
 
@@ -415,6 +505,7 @@ def main(argv=None):
     r.add_argument("source", nargs="?")
     r.add_argument("--manifest")
     r.add_argument("--out", required=True)
+    r.add_argument("--cache", help="the folder of read text, when not OUT/text")
     r.add_argument("--lang", default="eng+hin")
     r.add_argument("--max-pages", type=int, default=cv_text.MAX_PAGES)
     r.add_argument("--second", choices=("auto", "on", "off"), default="auto",
@@ -427,12 +518,17 @@ def main(argv=None):
     s.add_argument("--checked")
     s.add_argument("--split")
     s.add_argument("--half", choices=("tune", "held"))
-    s.add_argument("--xlsx", required=True)
+    s.add_argument("--xlsx")
+    s.add_argument("--totals", action="store_true", help="print the counts for each field")
+    c = sub.add_parser("coverage")
+    c.add_argument("drafts")
+    c.add_argument("--split")
+    c.add_argument("--half", choices=("tune", "held"))
     h = sub.add_parser("split")
     h.add_argument("drafts")
     h.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    return {"read": read, "score": score, "split": split}[args.command](args)
+    return {"read": read, "score": score, "split": split, "coverage": coverage}[args.command](args)
 
 
 if __name__ == "__main__":
