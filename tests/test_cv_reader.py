@@ -3,7 +3,9 @@
 Every person, number and company here is invented. The PDF tests need pypdfium2 (requirements-reader.txt), and the
 scan test needs Tesseract too; a machine without them skips those tests.
 """
+import base64
 import contextlib
+import datetime as dt
 import io
 import json
 import os
@@ -514,6 +516,132 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(self.run_main("read", bad, "--out", Path(folder) / "out"), 1)
 
 
+class ReadsMore(unittest.TestCase):
+    """D155: jobs inside a work-experience section, certificates and schooling written in the CV, documents alone."""
+
+    FILLER = "\n" + "Filler words here. " * 12
+
+    def jobs(self, text, *others):
+        found = cv_fields.extract([document(text + self.FILLER)] + [document(o, from_cv=False) for o in others])
+        return found["bfCv"]["experience"]["jobs"]
+
+    def test_a_job_in_the_experience_section_needs_no_company_word(self):
+        job, = self.jobs("WORK EXPERIENCE\nCompany Name: Mockline Yard\nFrom: 02/2015\nTo: 04/2017\n"
+                         "Worked as a Pipe Fitter at Hazira, Gujarat")
+        self.assertEqual((job["company"], job["start"], job["end"], job["role"], job["city"]),
+                         ("Mockline Yard", "2015-02-01", "2017-04-01", "Pipe Fitter", "Hazira"))
+        # Outside such a section, dates without a company word are not a job.
+        self.assertEqual(self.jobs("Mockline Yard\nFrom: 02/2015\nTo: 04/2017"), [])
+
+    def test_since_and_onwards_are_the_job_they_are_in_now(self):
+        for written in ("Working since March 2021 as a TIG welder", "03/2021 onwards, TIG welder"):
+            job, = self.jobs("EXPERIENCE\nMock Fabricators Pvt Ltd, Doha\n" + written)
+            self.assertEqual((job["start"], job.get("end"), job["city"], job["country"], job["role"]),
+                             ("2021-03-01", None, "Doha", "Qatar", "Welder"), written)
+
+    def test_two_dates_in_table_columns(self):
+        job, = self.jobs("Experience Details\nInvented Infra Projects 01/01/2012 31/12/2014 Welder")
+        self.assertEqual((job["start"], job["end"], job["company"]),
+                         ("2012-01-01", "2014-12-31", "Invented Infra Projects"))
+
+    def test_a_job_whose_company_is_not_found_says_so(self):
+        result = cv_fields.extract(pages("WORK EXPERIENCE\n2016 to 2018 as a rigger" + self.FILLER))
+        job, = result["bfCv"]["experience"]["jobs"]
+        self.assertEqual((job["company"], job["role"], result["fields"]["experience.jobs.0.company"]),
+                         ("", "Rigger", "missing"))
+
+    def test_schooling_years_are_not_jobs(self):
+        self.assertEqual(self.jobs("EDUCATION\nMock Industries Training Centre\n2010 - 2012"), [])
+
+    def test_a_service_certificate_is_a_letter_naming_the_company(self):
+        cv = "WORK EXPERIENCE\nMockline Fabricators Pvt Ltd, 2015 to 2017, Welder"
+        self.assertFalse(self.jobs(cv)[0]["serviceCertificate"])
+        letter = "EXPERIENCE CERTIFICATE\nSample Tester worked with Mockline Fabricators Pvt Ltd as a welder."
+        self.assertTrue(self.jobs(cv, letter)[0]["serviceCertificate"])
+        other = "EXPERIENCE CERTIFICATE\nSample Tester worked with Othername Fabricators Pvt Ltd as a welder."
+        self.assertFalse(self.jobs(cv, other)[0]["serviceCertificate"])
+
+    def test_certificates_written_in_the_cv_and_the_page_wins(self):
+        cv = ("Certificates\nIBR welder certificate No: TB-9911 valid till 02/05/2027\n"
+              "Trade test certificate no. TT/55 dated 03/04/2020 as fitter")
+        result = cv_fields.extract(pages(cv + self.FILLER))
+        read = result["bfCv"]
+        self.assertEqual((read["ibrs"][0]["number"], read["ibrs"][0]["expiryDate"]), ("TB-9911", "2027-05-02"))
+        self.assertEqual((read["tradeTests"][0]["number"], read["tradeTests"][0]["trade"]), ("TT/55", "Fitter"))
+        self.assertEqual(result["fields"]["ibrs.0.number"], "low")
+        page = "Certificate under the Indian Boiler Regulations\nCertificate No. TB-9911\nDate of issue: 03-02-2023"
+        both = cv_fields.extract([document(cv + self.FILLER), document(page, from_cv=False)])["bfCv"]
+        self.assertEqual([(c["number"], c.get("issueDate")) for c in both["ibrs"]], [("TB-9911", "2023-02-03")])
+
+    def test_schooling(self):
+        text = ("EDUCATIONAL QUALIFICATION\n10th passed from Mock Board, 2008\n"
+                "ITI (Welder), Government Training Institute Demopur, 2010\nDECLARATION\nI am a graduate of nothing.")
+        result = cv_fields.extract(pages(text + self.FILLER))
+        rows = [(e["qualification"], e.get("yearPassed"), e.get("institute")) for e in result["bfCv"]["education"]]
+        self.assertEqual(rows, [("10th", "2008", "Mock Board"),
+                                ("ITI", "2010", "Government Training Institute Demopur")])
+        self.assertEqual(len({e["id"] for e in result["bfCv"]["education"]}), 2)
+        self.assertEqual(result["fields"]["education.1.yearPassed"], "low")
+        self.assertIn("education.0.qualification", cv_read.field_paths(result["bfCv"]))
+        self.assertNotIn("education.0.id", cv_read.field_paths(result["bfCv"]))
+        self.assertEqual(cv_fields.extract(pages("I will be a good worker. " * 12))["bfCv"].get("education", []), [])
+
+    def test_a_wpq_detail_not_written_stays_empty(self):
+        wpq = "WELDER PERFORMANCE QUALIFICATION\nCertificate No: MOCK-9\nProcess: SMAW"
+        details = cv_fields.extract([document(CV), document(wpq, from_cv=False)])["bfCv"]["wpqs"][0]["details"]
+        self.assertEqual((details["mode"], details["platePipe"], details["progression"]), ("", "", ""))
+        wpq += "\nManual, Pipe, Uphill"
+        details = cv_fields.extract([document(CV), document(wpq, from_cv=False)])["bfCv"]["wpqs"][0]["details"]
+        self.assertEqual((details["mode"], details["platePipe"], details["progression"]), ("Manual", "Pipe", "Uphill"))
+
+    def test_documents_without_a_cv_give_ids_and_certificates_only(self):
+        wpq = ("WELDER PERFORMANCE QUALIFICATION\nCertificate No: MOCK-9\nName: Invented Examiner\n"
+               "Mobile: 9111111111\nPost applied for: Fitter\nMock Fabricators Pvt Ltd 2015 to 2017")
+        result = cv_fields.extract([document(ID_CARD, from_cv=False), document(wpq, from_cv=False)])
+        read = result["bfCv"]
+        self.assertEqual(result["source"], "documents")
+        self.assertEqual((read["wpqs"][0]["number"], read.get("trade"), result["mobile"], read["experience"]["jobs"]),
+                         ("MOCK-9", None, "", []))
+        self.assertEqual(read["personal"]["lastName"], "Tester")
+        self.assertEqual(result["fields"]["personal.firstName"], "low")
+        self.assertNotIn("source", cv_fields.extract(pages(CV)))
+
+
+class Measuring(unittest.TestCase):
+    """D155: totals that say how much is read, with no value from any file."""
+
+    def test_years_of_jobs_count_an_overlap_once(self):
+        today = dt.date(2026, 1, 1)
+        jobs = [{"start": "2020-01-01", "end": "2022-01-01"}, {"start": "2021-01-01", "end": "2023-01-01"},
+                {"start": "2025-01-01"}, {"start": ""}]
+        self.assertEqual(cv_read.years_of(jobs, today), 4.0)
+        self.assertTrue(cv_read.same("experienceYears", 5, 4.0))
+        self.assertFalse(cv_read.same("experienceYears", 5, 3.5))
+
+    def test_totals_and_coverage_print_counts_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "one.txt").write_text(CV, encoding="utf-8")
+            (folder / "cvs.json").write_text(json.dumps({"w1": [str(folder / "one.txt")]}), encoding="utf-8")
+            (folder / "key.json").write_text(json.dumps({"w1": {"mobile": "9000012345", "ibr": "No",
+                                                                "experienceYears": 7}}), encoding="utf-8")
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                cv_read.main(["read", "--manifest", str(folder / "cvs.json"), "--out", str(folder / "out"),
+                              "--cache", str(folder / "kept")])
+                cv_read.main(["score", str(folder / "out" / "drafts.json"), "--key", str(folder / "key.json"),
+                              "--totals"])
+                cv_read.main(["coverage", str(folder / "out" / "drafts.json")])
+            shown = printed.getvalue()
+            self.assertTrue(any((folder / "kept").iterdir()))
+            self.assertFalse((folder / "out" / "text").exists())
+            self.assertIn("mobile: 1 answers: 1 right", shown)
+            self.assertNotIn("ibr:", shown)        # none claimed, none held
+            self.assertIn("experience: 1\nexperience rows: 2\n", shown)
+            for value in ("9000012345", "Sample", "Invented"):
+                self.assertNotIn(value, shown)
+
+
 class Service(unittest.TestCase):
     """reader/cv_service.py (D153): the reader over HTTP on 127.0.0.1, as BlueForce calls it."""
 
@@ -558,7 +686,8 @@ class Service(unittest.TestCase):
     def test_health(self):
         status, answer, _ = self.call("GET", "/health")
         self.assertEqual(status, 200)
-        self.assertEqual((answer["ok"], answer["api"], answer["engine"]), (True, 1, "KRONOS CV reader"))
+        self.assertEqual((answer["ok"], answer["api"], answer["engine"], answer["fill"]),
+                         (True, 2, "KRONOS CV reader", ["xlsx", "docx"]))
 
     def test_read_a_file_by_path_gives_blueforce_s_shape(self):
         status, answer, _ = self.call("POST", "/read", {"worker": "w1", "files": [{"path": "w1/cv.txt"}]})
@@ -647,10 +776,42 @@ class Service(unittest.TestCase):
         self.assertEqual(self.call("POST", "/checked", {"worker": "w1"})[0], 400)
         self.assertEqual(self.call("POST", "/checked", {"worker": "a/b", "saved": {}})[0], 400)
 
+    def test_excel_and_word_copies_are_made_and_nothing_is_kept(self):
+        def kept():
+            return sorted(p.relative_to(self.folder).as_posix() for p in (self.folder / "data").rglob("*"))
+
+        before = kept()
+        sheet = {"sheets": [{"name": "Workers", "columns": ["Name"], "rows": [["=1+1"]]}]}
+        status, answer, _ = self.call("POST", "/fill/xlsx", sheet)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(base64.b64decode(answer["data"])[:2], b"PK")
+        status, answer, _ = self.call("POST", "/fill/docx", bf_cv_spec())
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(base64.b64decode(answer["data"])[:2], b"PK")
+        status, answer, _ = self.call("POST", "/fill/docx", {"template": "../../CLAUDE.md"})
+        self.assertEqual((status, list(answer)), (400, ["error"]))
+        self.assertEqual(self.call("POST", "/fill/xlsx", {"sheets": []})[0], 400)
+        self.assertEqual(self.call("POST", "/fill/xlsx", sheet, headers={"Origin": "http://elsewhere.invalid"})[0], 403)
+        self.assertEqual(self.call("POST", "/fill/xlsx", sheet, headers={"Host": "elsewhere.invalid"})[0], 400)
+        self.assertEqual(kept(), before)
+
     def test_it_never_keeps_data_inside_the_repo(self):
         with self.assertRaises(SystemExit):
             self.cv_service.Reader(ROOT / "reader" / "service-data")
         self.assertFalse((ROOT / "reader" / "service-data").exists())
+
+
+def bf_cv_spec():
+    """An invented worker's BF CV for compiler/kronos_fill.py."""
+    return {"template": "bf-cv",
+            "fields": {"Kind": "Welder BF CV", "Bfid": "BFID-00-00001", "Name": "Sample Tester", "Headline": "Welder",
+                       "ExperienceNote": "Total 2 years", "WpqNote": "", "TtNote": "None on record.",
+                       "IbrNote": "None on record.", "IdNote": "None on record.", "Foot": "Made for a test."},
+            "tables": {"personal": [["Gender", "Male"], ["Nationality", "Indian"]],
+                       "skills": [["Processes", "GTAW"]],
+                       "experience": [["Mockline Yard", "Welder", "Hazira, India", "01-02-2015", "Present"]],
+                       "wpqs": [["MOCK-9", "GTAW", "6G · Pipe", "", "", "No expiry"]]},
+            "keeps": {"Ibr": False}}
 
 
 def base64_of(text):

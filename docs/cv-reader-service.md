@@ -1,6 +1,6 @@
 # The CV reading service: hand-over note for BlueForce's developer
 
-KRONOS's CV reader (D149 to D153) reads a worker's CV and documents and fills in a draft of BlueForce's BF CV, saying
+KRONOS's CV reader (D149 to D156) reads a worker's CV and documents and fills in a draft of BlueForce's BF CV, saying
 for each field how sure it is. `reader/cv_service.py` offers it as a small web service on the same PC as BlueForce.
 This note says what it does, how to install it on BlueForce's server PC, and how BlueForce calls it. **The change to
 BlueForce's repo is yours to make**: KRONOS only provides the service and this contract.
@@ -17,21 +17,34 @@ replace this later; the shape stays", and the service returns that shape:
 - `mobile`: the mobile number, 10 digits, apart from the BF CV (as `Candidate.mobile`). `fields.mobile` is its
   confidence; `openFlag` doesn't know that path, so flag it yourself as Server Test does (amber when `"low"` and not
   yet looked at, red when `"missing"` and the box is still empty).
+- `bfCv.education` (D155): the schooling written in the CV (10th, 12th, ITI, diploma, degree). The Digitize and Check
+  forms have no section for it, so show it there before it is saved: nothing unseen goes into a worker's record.
+- A worker with documents and no CV (D155): send them all as `"other"`. The draft then holds only identity documents and
+  certificates, and `extraction.source` is `"documents"`.
 
 The Check screen's flags (decision 403: amber "AI not sure / Looks right", red "Not found", `components/bfcv/aiFlags.tsx`)
 then work unchanged. When a checker approves, send the saved BF CV and its `CheckedFields` back (`POST /checked`): that
 is how the reader is measured and later improved.
 
-**How good it is today** (8 Dec 2026, 40 real CVs on Boss's PC, against the master list): about 64% of the fields it
-is scored on are right; 10 of 219 were wrong yet marked sure; every other miss is flagged amber or red. A person still
-checks every CV.
+**How good it is today** (8 Dec 2026, 40 real CVs on Boss's PC, against the master list): 145 of 240 scored fields are
+right (about 60%; 141 of 219, about 64%, before years of experience and IBR were scored too); 10 were wrong yet marked
+sure; every other miss is flagged amber or red. Nothing is trained: it is open OCR and rules. A person still checks
+every CV.
 
-## The contract (API version 1)
+## Showing a reading nobody has checked yet
+
+Server Test shows the draft's jobs, certificates and schooling on the staff profile, under the note "Read from the CV by
+KRONOS — not checked yet", with a button to check it. If BlueForce does the same, keep these rules: only where the
+profile's own list is empty; never to employers or on the worker's own page; never in Find, on the BF CV or in a saved
+record; and never sent to `POST /checked`, which is for what a person has approved.
+
+## The contract (API version 2)
 
 The service listens on `127.0.0.1` only (default port 5185): nothing on the network can reach it, so call it from
 BlueForce's server on the same PC, never from client PCs. All bodies are JSON, UTF-8.
 
-`GET /health` → `200 {"ok": true, "api": 1, "engine": "KRONOS CV reader", "ocr": ["Tesseract", "RapidOCR"], "busy": false}`
+`GET /health` → `200 {"ok": true, "api": 2, "engine": "KRONOS CV reader", "ocr": ["Tesseract", "RapidOCR"], "busy": false,
+"fill": ["xlsx", "docx"]}` (`fill` is empty when this PC cannot make the files; `/read` works the same either way).
 
 `POST /read`
 
@@ -62,6 +75,30 @@ A file that can't be read is listed in `problems`; the others are still read.
 
 → `200 {"kept": "c-000123.json"}`, written to the service's checked folder (one file per worker; a later one replaces
 it). Every string in it has its identity numbers cut to the last four characters first.
+
+`POST /fill/xlsx` (D156): an Excel copy of figures BlueForce already shows.
+
+```json
+{"sheets": [{"name": "By trade", "columns": ["Trade", "Available"], "rows": [["Welder", 12], ["Fitter", 3]]}]}
+```
+
+A value is text, a number, true or false, `null`, or `{"date": "2027-04-01"}`. Text stays text, so `=1+1` is never a
+formula. At most 20 sheets, 40 columns, 5,000 rows a sheet, 100,000 cells and 2,000 characters a value.
+
+`POST /fill/docx` (D156): the BF CV as a Word file, from KRONOS's template `data/templates/bf_cv_template.docx`.
+
+```json
+{"template": "bf-cv",
+ "fields": {"Kind": "Welder BF CV", "Bfid": "BFID-00-00001", "Name": "Sample Tester", "Headline": "Welder",
+            "ExperienceNote": "", "WpqNote": "", "TtNote": "", "IbrNote": "", "IdNote": "", "Foot": ""},
+ "tables": {"personal": [["Gender", "Male"]], "skills": [], "experience": [], "wpqs": [], "tradeTests": [],
+            "ibrs": [], "ids": []},
+ "keeps": {"Skills": false, "Wpq": true, "Ibr": true}}
+```
+
+Every field must be given; a file with a gap is refused. `personal` needs at least one row. The columns of each table
+are in `compiler/kronos_fill.py`. Both answers are `200 {"data": "<base64 of the file>"}`. The files are made in memory:
+the service keeps nothing of the request.
 
 **Errors** are `{"error": "<plain words>"}` with 400 (a bad request), 401 (token missing or wrong), 403 (a file outside
 the roots, or a browser page not allowed), 404, 411, 413 (too big), 415 (not JSON, or a file type it doesn't read) or
@@ -113,6 +150,9 @@ service doesn't answer, treat the CV as unread (needs typing): BlueForce must wo
    `TESSERACT_EXE` environment variable, in `PATH`, or in `C:\Program Files\Tesseract-OCR`.
 3. **KRONOS's reader:** the `reader/` folder and `requirements-reader.txt` from this repo, in a folder of their own,
    e.g. `C:\KRONOS-Reader`. Then `python -m pip install --require-hashes -r requirements-reader.txt`.
+   For the Excel and Word copies, add beside it, in the same layout: `compiler\kronos_fill.py`, `compiler\vcl_docx.py`,
+   `compiler\errcodes.py`, `compiler\resources.py` and `data\templates\bf_cv_template.docx`, and install `openpyxl`
+   (pinned in `requirements.txt`).
 4. Optional, more accurate on phone photos: RapidOCR, `python -m pip install --no-deps --require-hashes -r
    requirements-reader-ocr2.txt` (93.5 MB). If Windows' Microsoft C++ runtime is older than 14.40, the reader loads the
    newer one that comes inside those packages (D151); installing the current Visual C++ Redistributable also does.
@@ -139,6 +179,7 @@ service doesn't answer, treat the CV as unread (needs typing): BlueForce must wo
   last fours, as BlueForce's own rule says.
 - Nothing goes on the internet: no cloud OCR, nothing downloaded at run time. The service's log lists only the method,
   path and status of each request, never a name or a file.
+- The Excel and Word copies are made from what BlueForce sends and handed straight back: nothing is written.
 - A browser page may call it only if its address is given with `--allow-origin` (Server Test on Boss's PC uses
   `http://localhost:5182`); requests must name `127.0.0.1` or `localhost`.
 
@@ -148,3 +189,14 @@ On Boss's home PC, for Server Test (BlueForce with the real workers, this PC onl
 service when it opens and stops it when it closes, and Server Test's Digitize page asks it to read the worker's folder
 when the page opens (8 Dec 2026: all 35 Digitize pages read through it, 0 errors; without the service the pages use the
 drafts built into the copy). "Mark work-ready" sends the checked CV to `POST /checked`.
+
+Since 8 Dec 2026 (all in Server Test's own patches; BlueForce's repo is unchanged):
+
+- the staff profile shows the unchecked reading, under the rules above;
+- the BF CV has "Word copy" beside Print (BF Team only), and the BlueForce list has the workforce report and the
+  master list's rows to fix as Excel. The Word copy leaves out the printed CV's line "checked against it by the
+  BlueForce onboarding team", which is not true of a worker nobody has checked;
+- searches and forwarded inquiry emails read KRONOS's glossary (`data/domain/glossary.md`: TIG, MMA, Hindi and Roman
+  trade words); what is stored stays one code per process;
+- every build runs the master-list check (`data/verified/c185`) on the master list and shows its rows in the app. An
+  import in BlueForce could run the same check before it accepts a file.

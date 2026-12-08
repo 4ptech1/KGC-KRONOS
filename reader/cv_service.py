@@ -9,6 +9,9 @@
                    -> {"worker", "bfCv", "mobile", "extraction", "files", "pageCount", "problems"}
     POST /checked  {"worker": "<id>", "saved": <BF CV>, "mobile": "...", "checked": <CheckedFields>, ...}
                    -> {"kept": "<id>.json"}, in DIR/checked (or --checked), which `cv_read.py score --checked` reads
+    POST /fill/xlsx  {"sheets": [{"name", "columns", "rows"}]} -> {"data": "<base64 .xlsx>"}
+    POST /fill/docx  {"template": "bf-cv", "fields", "tables", "keeps"} -> {"data": "<base64 .docx>"}
+                   (compiler/kronos_fill.py, D156: made in memory; nothing of the request is read from disk or kept)
 
 `extraction` is BlueForce's AiExtraction (apps/web/src/domain/aiExtraction.ts): at, engine, pagesRead, fields (a field
 path to "high", "low" or "missing") and unreadable. `bfCv` is null when no file could be read at all.
@@ -34,10 +37,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.append(str(HERE.parent / "compiler"))
 import cv_read  # noqa: E402
 import cv_text  # noqa: E402
 
-API = 1
+try:   # the Excel and Word copies need compiler/ and openpyxl beside the reader; reading works without them
+    import openpyxl  # noqa: E402, F401
+    import kronos_fill  # noqa: E402
+except ImportError:
+    kronos_fill = None
+
+API = 2
 PORT = 5185
 MAX_BODY = 64 * 1024 * 1024     # bytes: a worker's files, sent as base64
 MAX_FILES = 40
@@ -83,7 +93,23 @@ class Reader:
 
     def health(self):
         ocr = (["Tesseract", "RapidOCR"] if self.rapid else ["Tesseract"]) if self.exe else []
-        return {"ok": True, "api": API, "engine": cv_read.ENGINE, "ocr": ocr, "busy": self.lock.locked()}
+        return {"ok": True, "api": API, "engine": cv_read.ENGINE, "ocr": ocr, "busy": self.lock.locked(),
+                "fill": ["xlsx", "docx"] if kronos_fill else []}
+
+    def _filled(self, make, body):
+        if not kronos_fill:
+            raise Refused(501, "This copy of the reader makes no Excel or Word files.")
+        try:
+            data = getattr(kronos_fill, make)(body)
+        except kronos_fill.FillError as error:
+            raise Refused(400, str(error)) from None
+        return {"data": base64.b64encode(data).decode("ascii")}
+
+    def fill_xlsx(self, body):
+        return self._filled("workbook", body)
+
+    def fill_docx(self, body):
+        return self._filled("document", body)
 
     def _under_root(self, given):
         path = Path(given)
@@ -233,7 +259,8 @@ def handler(reader, origins=(), token=None, log=True):
         def do_POST(self):
             try:
                 self._check()
-                route = {"/read": reader.read, "/checked": reader.keep_checked}.get(self.path.split("?")[0])
+                route = {"/read": reader.read, "/checked": reader.keep_checked, "/fill/xlsx": reader.fill_xlsx,
+                         "/fill/docx": reader.fill_docx}.get(self.path.split("?")[0])
                 if route is None:
                     raise Refused(404, "Not found.")
                 if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):

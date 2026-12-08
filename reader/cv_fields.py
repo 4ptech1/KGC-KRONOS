@@ -372,57 +372,253 @@ def find_skills(pages, trade, draft):
     return skills
 
 
-def find_jobs(lines, draft):
-    date = (r"(?:\d{1,2}\s*[./\-]\s*\d{1,2}\s*[./\-]\s*\d{2,4}|" + _MONTH + r"[\s\-.,']*\d{2,4}|"
-            r"\d{1,2}\s*[./\-]\s*(?:19|20)\d\d|(?:19|20)\d\d)")
-    span = re.compile(r"(?:\bfrom\s+)?(" + date + r")\s*(?:\bto\b|\btill\b|\bup\s?to\b|-|–|—)\s*(" + date +
-                      r"|present|till\s*(?:date|now)|now|current|continu\w*)", re.I)
-    not_work = re.compile(r"birth|valid|expiry|issue|passport|batch|passing|passed|school|board|\biti\b|college", re.I)
+# ---- the sections of a CV (D155) -------------------------------------------------------------------------------------
 
-    def day(text, end=False):
-        full = parse_date(text, 1970)
-        if full:
-            return full
-        m = re.search(r"(" + _MONTH + r")[\s\-.,']*(\d{4}|\d{2})", text, re.I)
+SECTION_HEADS = tuple((name, re.compile(pattern, re.I)) for name, pattern in (
+    ("experience", r"(?:(?:work(?:ing)?|professional|job|industrial|past|previous)\s*)?experiences?(?:\s*(?:details?|"
+                   r"summary|records?))?|(?:details?\s*of\s*)?(?:work\s*)?experience|employment(?:\s*(?:history|records?|"
+                   r"details?))?|work\s*history|अनुभव"),
+    ("education", r"(?:(?:educational?|academic)\s*)(?:qualifications?|details?|background|records?)?|education|"
+                  r"qualifications?|शिक्षा|शैक्षणिक\s*योग्यता"),
+    ("certificates", r"(?:technical|professional)\s*(?:qualifications?|certificates?)|certificat(?:es?|ions?)(?:\s*details?)?"),
+    ("other", r"personal\s*(?:details?|information|profile|data)|(?:technical\s*|key\s*)?skills?|strengths?|hobbies|"
+              r"declaration|languages?(?:\s*known)?|(?:career\s*)?objective|(?:job\s*)?(?:responsibilit(?:y|ies)|duties)|"
+              r"passport\s*details?|व्यक्तिगत\s*विवरण")))
+PAPERS = ("aadhaar", "passport", "pan", "certificate")
+CV_MARKS = re.compile(r"curriculum\s*vitae|\bresume\b|\bbio[\s-]?data\b|work\s*experience|declaration|"
+                      r"personal\s*details|\bobjective\b", re.I)
+
+
+def heading_of(line):
+    text = re.sub(r"^\W{0,4}(?:\d{1,2}\s*[.)]\s*)?", "", line).strip(" :-–—|.•*#=>~_()[]")
+    if not text or len(text) > 45:
+        return None
+    return next((name for name, pattern in SECTION_HEADS if pattern.fullmatch(text)), None)
+
+
+def reads_as_cv(page):
+    """Whether the page's words are a CV's: cv_text calls a CV's page that says "certificate" a certificate. A heading
+    alone does not make one of a page that certifies something: certificates have "Qualification" headings too."""
+    if page.get("kind") == "cv" or CV_MARKS.search(page["text"]):
+        return True
+    return not re.search(r"certify", page["text"], re.I) and any(
+        heading_of(line.strip()) in ("experience", "education") for line in page["text"].split("\n"))
+
+
+def sections_of(lines, pages):
+    """The section each line stands in: "experience", "education", "certificates", "other" or None. A heading holds until
+    the next one; a scanned paper in the same file (a card, a certificate) belongs to none."""
+    found, current = [], None
+    papers = {n for n, p in enumerate(pages) if p.get("kind") in PAPERS and not reads_as_cv(p)}
+    for line, page in lines:
+        if page in papers:
+            found.append(None)
+            continue
+        current = heading_of(line) or current
+        found.append(current)
+    return found
+
+
+# ---- jobs ------------------------------------------------------------------------------------------------------------
+
+_FULL_DATE = r"\d{1,2}\s*[./\-]\s*\d{1,2}\s*[./\-]\s*(?:19|20)?\d\d"
+_DATE = (r"(?:" + _FULL_DATE + r"|" + _MONTH + r"[\s\-.,']*\d{2,4}|\d{1,2}\s*[./\-]\s*(?:19|20)\d\d|"
+         r"(?<!\d)(?:19|20)\d\d(?!\d))")
+_PRESENT = r"(?:present|till\s*(?:date|now|today|present)|to\s*date|now|current(?:ly)?|continu\w*)"
+SPAN = re.compile(r"(?:\bfrom\b[\s:.\-]*)?(" + _DATE + r")[\s:.|]*(?:\bto\b|\btill\b|\bup\s?to\b|\buntil\b|-|–|—|~)"
+                  r"[\s:.\-–—|]*(" + _DATE + r"|" + _PRESENT + r")", re.I)
+SINCE = re.compile(r"\bsince\b[\s:.\-]*(" + _DATE + r")|(" + _DATE + r")\s*(?:to\s*)?onwards?\b", re.I)
+FROM_LINE = re.compile(r"^\W{0,3}from\b(?:\s*date)?[\s:.\-]*(" + _DATE + r")\W*$", re.I)
+TO_LINE = re.compile(r"^\W{0,3}to\b(?:\s*date)?[\s:.\-]*(" + _DATE + r"|" + _PRESENT + r")\W*$", re.I)
+COLUMNS = re.compile(r"(?<![\w/.\-])(" + _FULL_DATE + r")[\s|:;,/]+(" + _FULL_DATE + r")(?![\w/])")
+NOT_WORK = re.compile(r"birth|valid|expiry|issue|passport|batch|passing|passed|school|board|\biti\b|college", re.I)
+COMPANY_LABEL = re.compile(r"^\W{0,3}(?:name\s*of\s*(?:the\s*)?)?(?:company|employer|organi[sz]ation|firm|contractor)"
+                           r"(?:['’]s)?(?:\s*name)?\s*[:\-–=|]+\s*(.+)$|\bM/[sS]\.?\s*(.+)$", re.I)
+ROLE_ONLY = re.compile(r"(?:\b(?:as|an?|the|sr|senior|jr|junior|tig|mig|mag|arc|smaw|gtaw|fcaw|argon|co2|pipe|plate|"
+                       r"structural|ibr|welder|welding|fitter|fabricator|grinder(?:man)?|rigger|helper|supervisor|foreman|"
+                       r"electrician|turner|cnc|operator|assembly|work(?:ed|ing)?|duration|period|from|to|since|date|at|"
+                       r"in|with|and|cum|designation|position|post|years?|yrs?|months?)\b|[\W\d_])*", re.I)
+CITIES = re.compile(r"\b(Dubai|Abu\s?Dhabi|Sharjah|Jubail|Riyadh|Dammam|Yanbu|Jeddah|Doha|Muscat|Sohar|Mumbai|Pune|"
+                    r"Vadodara|Baroda|Surat|Hazira|Dahej|Jamnagar|Ahmedabad|Ankleshwar|Vapi|Silvassa|Mundra|Taloja|Tarapur|"
+                    r"Nashik|Nagpur|Chennai|Coimbatore|Hyderabad|Visakhapatnam|Vizag|Bangalore|Bengaluru|Mangalore|Kochi|"
+                    r"Kolkata|Haldia|Paradip|Raipur|Rourkela)\b", re.I)
+
+
+def _day(text, end=False):
+    full = parse_date(text, 1970)
+    if full:
+        return full
+    m = re.search(r"(" + _MONTH + r")[\s\-.,']*(\d{4}|\d{2})", text, re.I)
+    if m:
+        year = int(m.group(2)) + (2000 if len(m.group(2)) == 2 else 0)
+        return f"{year}-{MONTHS[m.group(1)[:3].lower()]:02d}-01"
+    m = re.search(r"(\d{1,2})\s*[./\-]\s*((?:19|20)\d\d)", text)
+    if m and 1 <= int(m.group(1)) <= 12:
+        return f"{m.group(2)}-{int(m.group(1)):02d}-01"
+    m = re.search(r"(19|20)\d\d", text)
+    return f"{m.group(0)}-{'12' if end else '01'}-01" if m else None
+
+
+def periods(lines, sections):
+    """[(line number, the line without its dates, from, to or None)] for every written period of time."""
+    found, used = [], set()
+    for i, (line, _) in enumerate(lines):
+        if i in used or sections[i] == "education" or NOT_WORK.search(line):
+            continue
+        here = sections[i] == "experience"
+        m = SPAN.search(line) or (COLUMNS.search(line) if here else None)
         if m:
-            year = int(m.group(2)) + (2000 if len(m.group(2)) == 2 else 0)
-            return f"{year}-{MONTHS[m.group(1)[:3].lower()]:02d}-01"
-        m = re.search(r"(\d{1,2})\s*[./\-]\s*((?:19|20)\d\d)", text)
-        if m and 1 <= int(m.group(1)) <= 12:
-            return f"{m.group(2)}-{int(m.group(1)):02d}-01"
-        m = re.search(r"(19|20)\d\d", text)
-        return f"{m.group(0)}-{'12' if end else '01'}-01" if m else None
+            found.append((i, line[:m.start()] + " " + line[m.end():], m.group(1), m.group(2)))
+            continue
+        m = SINCE.search(line)
+        if m:
+            found.append((i, line[:m.start()] + " " + line[m.end():], m.group(1) or m.group(2), None))
+            continue
+        m = FROM_LINE.match(line)
+        if m:
+            for j in range(i + 1, min(i + 3, len(lines))):
+                other = TO_LINE.match(lines[j][0])
+                if other:
+                    found.append((i, "", m.group(1), other.group(1)))
+                    used.add(j)
+                    break
+    return found
 
+
+def _company_name(text):
+    text = re.sub(r"(?i)^\W*(?:company|employer|worked (?:in|at|with)|working (?:in|at|with)|organi[sz]ation)"
+                  r"(?:\s+name)?\s*[:\-–]*\s*", "", text)
+    text = re.sub(r"\s*\b(?:from|since|duration|period)\b.*$", "", text, flags=re.I).strip(" ,:-–|()")
+    return ROLE_TAIL.sub("", text).strip(" ,:-–|()")[:80]
+
+
+def _unlabelled_name(text):
+    """What is left of a period's own line, when it can be a company's name: two words or more that are not only a
+    job title."""
+    text = _company_name(re.split(r"[|,;:]|\s[-–]\s", text.strip(" ,:-–|()."))[0])
+    words = re.findall(r"[A-Za-z]{2,}", text)
+    if len(words) < 2 or len(text) > 60 or ROLE_ONLY.fullmatch(text) or re.search(r"(?i)\b(?:" + LABEL_WORDS + r")\b", text):
+        return ""
+    return text
+
+
+ROLE_TAIL = re.compile(r"[\s,]+(?:as\s+.*|(?:(?:tig|arc|mig|pipe|structural|assembly)\s+)*"
+                       r"(?:welder|fitter|fabricator|grinder|rigger|helper))$", re.I)
+
+
+def find_jobs(lines, draft, sections):
+    """Jobs from the written periods. Inside a work-experience section a job stands without a company word (D155); a
+    company that is not found stays empty and says so. Everything is "low": a person checks it."""
+    spans = periods(lines, sections)
+    taken = {i for i, *_ in spans}
     jobs = []
-    for i, (line, page) in enumerate(lines):
-        m = span.search(line)
-        if not m or not_work.search(line):
+    for i, rest, first, last in spans:
+        here = sections[i] == "experience"
+        steps = (-1, -2, 1) + ((-3, 2, 3) if here else ())
+        near = [rest]
+        for step in steps:
+            j = i + step
+            if 0 <= j < len(lines) and j not in taken and (not here or sections[j] == "experience"):
+                near.append(lines[j][0])
+        labelled = next((m.group(1) or m.group(2) for m in map(COMPANY_LABEL.search, near) if m), None)
+        company = labelled or next((c for c in near[:4] if COMPANY.search(c) and not heading_of(c)), None)
+        if not company and not here:
             continue
-        near = [line[:m.start()] + " " + line[m.end():]]
-        near += [lines[j][0] for j in (i - 1, i - 2, i + 1) if 0 <= j < len(lines) and not span.search(lines[j][0])]
-        company = next((c for c in near if COMPANY.search(c)), None)
-        start = day(m.group(1))
-        if not company or not start:
+        company = _company_name(company) if company else _unlabelled_name(rest)
+        start = _day(first)
+        end = None if last is None or re.match(r"(?i)" + _PRESENT, last) else _day(last, end=True)
+        if not start or start > dt.date.today().isoformat() or (end and end < start):
             continue
-        company = re.sub(r"(?i)^\W*(?:company|employer|worked (?:in|at|with)|working (?:in|at|with)|organi[sz]ation)"
-                         r"(?:\s+name)?\s*[:\-–]*\s*", "", company)
-        company = re.sub(r"\s*\b(?:from|since|duration|period)\b.*$", "", company, flags=re.I).strip(" ,:-–|()")[:80]
-        around = " ".join([line] + near)
-        job = {"company": company, "role": next((t for t, p in TRADE_WORDS if re.search(p, around, re.I)), ""),
-               "city": "", "country": next((c for c, p in COUNTRIES.items() if re.search(p, around, re.I)), ""),
-               "start": start, "serviceCertificate": False}
-        if not re.match(r"(?i)present|till\s*(date|now)|now|current|continu", m.group(2)):
-            job["end"] = day(m.group(2), end=True)
-        if not company or any(j["company"] == company and j["start"] == start for j in jobs):
+        # The line of the period first, then those just above and below it: a table's row is one of them.
+        around = [rest] + [lines[j][0] for j in (i + 1, i - 1) if 0 <= j < len(lines) and j not in taken] + near
+        text = " ".join(around)
+        titles = text.replace(company, " ") if company else text   # "Fabricators" in a company's name is no job title
+        said = re.search(r"\bas\s+(?:an?\s+)?([A-Za-z0-9 +/&]{3,40})", titles, re.I)
+        role = next((t for t, p in TRADE_WORDS if said and re.search(p, said.group(1), re.I)), None) or \
+            next((t for t, p in TRADE_WORDS if re.search(p, titles, re.I)), "")
+        country = next((c for c, p in COUNTRIES.items() if re.search(p, text, re.I)), "")
+        place = CITIES.search(text) or re.search(r"\b([A-Z][a-z]{3,})\s*,\s*(?:" + "|".join(STATES) + r")\b", text)
+        city = " ".join(place.group(1).split()).title() if place else ""
+        if not company and not role and not country:
+            continue
+        job = {"company": company, "role": role, "city": city, "country": country, "start": start,
+               "serviceCertificate": False}
+        if end:
+            job["end"] = end
+        if any(j["start"] == start and (j["company"] == company or not company) for j in jobs):
             continue
         n = len(jobs)
-        for key in ("company", "role", "country", "start", "end"):
+        for key in ("company", "role", "city", "country", "start", "end"):
             if job.get(key):
                 draft.note(f"experience.jobs.{n}.{key}", LOW)
+        if not company:
+            draft.note(f"experience.jobs.{n}.company", MISSING)
         jobs.append(job)
         if len(jobs) == 10:
             break
     return jobs
+
+
+SERVICE_LETTER = re.compile(r"experience\s*(?:certificate|letter)|service\s*certificate|relieving\s*letter|"
+                            r"to\s*whom\s*(?:so\s*)?ever\s*it\s*may\s*concern", re.I)
+COMMON_WORDS = {"pvt", "private", "ltd", "limited", "llc", "company", "corporation", "engineering", "engineers",
+                "industries", "industrial", "fabricators", "fabrication", "construction", "constructions", "contracting",
+                "enterprises", "infra", "infratech", "projects", "group", "services", "works", "heavy", "steel", "and",
+                "the", "est", "co"}
+
+
+def letter_names(letter, company):
+    """Whether an experience letter names this company: every word of its name that is its own."""
+    own = set(re.findall(r"[a-z]{3,}", company.lower())) - COMMON_WORDS
+    return bool(own) and own <= set(re.findall(r"[a-z]{3,}", letter.lower()))
+
+
+# ---- schooling written in the CV (D155) ------------------------------------------------------------------------------
+
+QUALIFICATIONS = (
+    ("ITI", r"(?<![A-Za-z])I\.?\s?T\.?\s?I(?![A-Za-z])|\bN\.?C\.?V\.?T\b|\bS\.?C\.?V\.?T\b|industrial\s+training|आई\s*टी\s*आई"),
+    ("Diploma", r"(?i:\bdiploma\b)|डिप्लोमा"),
+    ("Degree", r"\bB\.\s?(?:A|E|Sc|Com|Tech)\b\.?|\b(?:BSc|BCom|BTech|B\.?Tech)\b|(?i:\bgraduat(?:e|ion)\b|\bbachelor)|स्नातक"),
+    ("12th", r"(?i:\b12\s?th\b|\bintermediate\b|\bhigher\s+secondary\b|\bsenior\s+secondary\b)|\bXII\b|\bH\.?S\.?C\b|बारहवीं"),
+    ("10th", r"(?i:\b10\s?th\b|\bmatric(?:ulation)?\b|\bhigh\s*school\b|(?<!higher )(?<!senior )\bsecondary\s+school\b)|"
+             r"\bS\.?S\.?[CL]\.?C?\b|दसवीं|हाई\s*स्कूल"))
+PASSED = re.compile(r"(?i)\bpass(?:ed|ing)?\b|\bboard\b|\buniversity\b|\bcompleted\b|उत्तीर्ण")
+INSTITUTE = re.compile(r"(?i)school|college|institut|board|universit|vidyalaya|polytechnic|training\s+cent|विद्यालय|बोर्ड")
+
+
+def find_education(lines, sections, draft):
+    """[{"id", "qualification", "yearPassed"?, "institute"?}] in BlueForce's shape: from the schooling and certificate
+    sections, or from a line that says it was passed."""
+    rows = []
+    for i, (line, _) in enumerate(lines):
+        if sections[i] == "experience" or heading_of(line):
+            continue
+        if sections[i] not in ("education", "certificates") and not PASSED.search(line):
+            continue
+        found = [name for name, word in QUALIFICATIONS if re.search(word, line)]
+        for name in found:
+            if any(r["qualification"] == name for r in rows):
+                continue
+            row = {"id": f"edu-{len(rows) + 1}", "qualification": name}
+            years = [int(y) for y in re.findall(r"(?<![\d/.\-])(?:19[7-9]\d|20[0-4]\d)(?!\d)", line)]
+            if not years and i + 1 < len(lines):
+                only = re.fullmatch(r"\W*(?:(?i:year|passing|passed)\W*(?i:of\s+passing)?\W*)?((?:19|20)\d\d)\W*",
+                                    lines[i + 1][0])
+                years = [int(only.group(1))] if only else []
+            if years and len(found) == 1 and max(years) <= dt.date.today().year:
+                row["yearPassed"] = str(max(years))
+            if len(found) == 1:
+                for part in re.split(r"[,|;:]|\s[-–]\s|\bfrom\b|\bin\b", line):
+                    part = re.sub(r"(?:19|20)\d\d", "", part).strip(" .()-–")
+                    if INSTITUTE.search(part) and not any(re.search(word, part) for _, word in QUALIFICATIONS) \
+                            and 5 <= len(part) <= 70:
+                        row["institute"] = part
+                        break
+            for key in ("qualification", "yearPassed", "institute"):
+                if key in row:
+                    draft.note(f"education.{len(rows)}.{key}", LOW)
+            rows.append(row)
+    return rows
 
 
 # ---- the worker's other documents (D150) -----------------------------------------------------------------------------
@@ -480,39 +676,72 @@ CERT_ISSUED = r"(?:date\s*of\s*(?:issue|test(?:ing)?|welding)|issue\s*date|test\
 CERT_EXPIRES = r"(?:valid\s*(?:till|until|up\s?to|upto)|expiry(?:\s*date)?|expires?\s*on|date\s*of\s*expiry|validity)"
 
 
+def _one_of(text, *choices):
+    """The one choice the text names, or "" when it names none or several."""
+    found = [value for value, word in choices if re.search(word, text, re.I)]
+    return found[0] if len(found) == 1 else ""
+
+
+def certificate(kind, text):
+    """One certificate of `kind` in BlueForce's shape from the text that tells of it, or None without its number. Only
+    what is written is taken; a detail that is not written stays empty."""
+    number = next((m.group(1) for m in CERT_NUMBER.finditer(text) if re.search(r"\d", m.group(1))), "")
+    if not number or "X" * 4 in number:
+        return None
+    cert = {"number": number, "issuedBy": ""}
+    for key, label in (("issueDate", CERT_ISSUED), ("expiryDate", CERT_EXPIRES)):
+        m = re.search(label + r"\s*[:\-–.]*\s*(.{0,30})", text, re.I)
+        date = parse_date(m.group(1), 1980) if m else None
+        if date:
+            cert[key] = date
+    if kind == "tradeTests":
+        cert["trade"] = next((t for t, p in TRADE_WORDS if re.search(p, text, re.I)), "")
+    if kind == "wpqs":
+        position = re.search(r"(?<![\w.])([1-6])\s?G(R?)(?!\w)", text, re.I)
+        cert["details"] = {
+            "wpsNumber": "", "process": next((c for c, w in PROCESS_WORDS if re.search(w, text, re.I)), ""),
+            "position": (position.group(1) + "G" + position.group(2).upper()) if position else "",
+            "mode": _one_of(text, ("Manual", r"\bmanual\b"), ("Semi-automatic", r"\bsemi[\s-]?auto")),
+            "baseMetal": "", "pNumberRange": "",
+            "platePipe": _one_of(text, ("Plate", r"\bplate\b"), ("Pipe", r"\bpipe\b")),
+            "thicknessQualified": "", "backing": "",
+            "progression": _one_of(text, ("Uphill", r"\bup[\s-]?hill\b"), ("Downhill", r"\bdown[\s-]?hill\b")),
+            "currentPolarity": "", "fillerSpec": "", "fillerClass": ""}
+    return cert
+
+
 def certificates(pages):
-    """{"tradeTests": [...], "wpqs": [...], "ibrs": [...]} from the certificate pages, in BlueForce's shapes. Only what
-    the page labels is taken, and all of it is "look at it": certificates vary too much to be sure."""
+    """{"tradeTests": [...], "wpqs": [...], "ibrs": [...]} from the certificate pages. All of it is "look at it":
+    certificates vary too much to be sure."""
     found = {"tradeTests": [], "wpqs": [], "ibrs": []}
-    for page in pages:
-        if page.get("kind") != "certificate":
+    for page in sorted(pages, key=lambda p: p.get("fromCv", True)):   # the worker's other papers first
+        if page.get("kind") != "certificate" or (page.get("fromCv", True) and reads_as_cv(page)):
             continue
-        text = page["text"]
-        kind = next((k for k, words in CERT_KINDS if re.search(words, text, re.I)), None)
+        kind = next((k for k, words in CERT_KINDS if re.search(words, page["text"], re.I)), None)
+        cert = certificate(kind, page["text"]) if kind else None
+        if cert and not any(c["number"] == cert["number"] for c in found[kind]):
+            found[kind].append(cert)
+    return found
+
+
+def cv_certificates(lines, found):
+    """Certificates written in the CV's own text (D155), added to `found`: a line naming the kind, with the number on it
+    or just below. A certificate page that holds the same number stands."""
+    def kind_of(text):
+        return next((k for k, words in CERT_KINDS if re.search(words, text, re.I)), None)
+
+    for i, (line, _) in enumerate(lines):
+        kind = kind_of(line)
         if not kind:
             continue
-        number = next((m.group(1) for m in CERT_NUMBER.finditer(text) if re.search(r"\d", m.group(1))), "")
-        if not number or "X" * 4 in number or any(c["number"] == number for c in found[kind]):
-            continue
-        cert = {"number": number, "issuedBy": ""}
-        for key, label in (("issueDate", CERT_ISSUED), ("expiryDate", CERT_EXPIRES)):
-            m = re.search(label + r"\s*[:\-–.]*\s*(.{0,30})", text, re.I)
-            date = parse_date(m.group(1), 1980) if m else None
-            if date:
-                cert[key] = date
-        if kind == "tradeTests":
-            cert["trade"] = next((t for t, p in TRADE_WORDS if re.search(p, text, re.I)), "")
-        if kind == "wpqs":
-            position = re.search(r"(?<![\w.])([1-6])\s?G(R?)(?!\w)", text, re.I)
-            cert["details"] = {
-                "wpsNumber": "", "process": next((c for c, w in PROCESS_WORDS if re.search(w, text, re.I)), ""),
-                "position": (position.group(1) + "G" + position.group(2).upper()) if position else "",
-                "mode": "Manual", "baseMetal": "", "pNumberRange": "",
-                "platePipe": "Plate" if re.search(r"\bplate\b", text, re.I) and not re.search(r"\bpipe\b", text, re.I)
-                else "Pipe",
-                "thicknessQualified": "", "backing": "", "progression": "Uphill", "currentPolarity": "",
-                "fillerSpec": "", "fillerClass": ""}
-        found[kind].append(cert)
+        block = line
+        for after, _ in lines[i + 1:i + 3]:
+            if kind_of(after) or heading_of(after):
+                break
+            block += "\n" + after
+        cert = certificate(kind, block)
+        if cert and not any(c["number"] == cert["number"] for c in found[kind]):
+            found[kind].append(cert)
     return found
 
 
@@ -522,7 +751,8 @@ def evidence(pages):
     return {"aadhaar": [f for f in facts if f["kind"] == "aadhaar" and f.get("checked")],
             "passport": [f for f in facts if f["kind"] == "passport"],
             "pan": [f for f in facts if f["kind"] == "pan" and f.get("person")],
-            "cards": id_cards(pages), "certificates": certificates(pages)}
+            "cards": id_cards(pages), "certificates": certificates(pages),
+            "letters": [p["text"] for p in pages if SERVICE_LETTER.search(p["text"]) and not reads_as_cv(p)]}
 
 
 def cross_check(cv, draft, found):
@@ -605,22 +835,39 @@ def cross_check(cv, draft, found):
                     draft.note(f"{kind}.{n}.details.{key}", LOW)
 
 
+def _empty_cv():
+    return {"candidateId": "", "personal": {"firstName": "", "lastName": "", "nationality": "Indian",
+            "permanentAddress": {"locality": "", "district": "", "state": "", "pincode": ""}},
+            "ids": [], "experience": {"none": False, "jobs": []}, "tradeTests": [], "skills": {}, "wpqs": [],
+            "ibrs": [], "education": [], "notInCv": []}
+
+
+def documents_only(pages):
+    """A draft for a worker with documents and no CV (D155): identity and certificates, nothing a CV would say."""
+    cv, draft = _empty_cv(), Draft()
+    unreadable = not any(len(re.findall(r"\w", p["text"])) >= 20 for p in pages)
+    if not unreadable:
+        cross_check(cv, draft, evidence(pages))
+    return {"bfCv": cv, "mobile": "", "fields": draft.fields, "unreadable": unreadable, "source": "documents"}
+
+
 def extract(pages):
     """{"bfCv", "mobile", "fields", "unreadable"} from [{"text", "source", "confidence", ...}]. Pages with
-    "fromCv": False come from the worker's other documents: they are only used to check and fill the identity fields."""
+    "fromCv": False come from the worker's other documents: they are only used to check and fill the identity fields,
+    for the certificates and for service letters. With no CV page at all, "source" is "documents"."""
+    if pages and not any(p.get("fromCv", True) for p in pages):
+        return documents_only(pages)
     found = evidence(pages)
-    pages = [p for p in pages if p.get("fromCv", True)] or pages
+    pages = [p for p in pages if p.get("fromCv", True)]
     letters = sum(len(re.findall(r"\w", p["text"])) for p in pages)
     scanned = [p["confidence"] for p in pages if p["source"] == "ocr"]
     unreadable = letters < 150 or (len(scanned) == len(pages) and sum(scanned) / max(len(scanned), 1) < 35)
     draft = Draft()
-    cv = {"candidateId": "", "personal": {"firstName": "", "lastName": "", "nationality": "Indian",
-          "permanentAddress": {"locality": "", "district": "", "state": "", "pincode": ""}},
-          "ids": [], "experience": {"none": False, "jobs": []}, "tradeTests": [], "skills": {}, "wpqs": [],
-          "ibrs": [], "notInCv": []}
+    cv = _empty_cv()
     if unreadable:
         return {"bfCv": cv, "mobile": "", "fields": {}, "unreadable": True}
     lines, boxes = lines_of(pages), boxes_of(pages)
+    sections = sections_of(lines, pages)
     personal = cv["personal"]
 
     name, confidence = find_name(lines, pages)
@@ -647,7 +894,11 @@ def extract(pages):
     mobile, confidence = find_mobile(lines, pages)
     draft.note("mobile", confidence)
     cv["skills"] = find_skills(pages, trade, draft)
-    cv["experience"]["jobs"] = find_jobs(lines, draft)
+    cv["experience"]["jobs"] = find_jobs(lines, draft, sections)
+    for job in cv["experience"]["jobs"]:
+        job["serviceCertificate"] = any(letter_names(letter, job["company"]) for letter in found["letters"])
+    cv["education"] = find_education(lines, sections, draft)
+    cv_certificates(lines, found["certificates"])
     cross_check(cv, draft, found)
     return {"bfCv": cv, "mobile": mobile or "", "fields": draft.fields, "unreadable": False}
 
@@ -695,8 +946,8 @@ def combine(first, second):
     if not cv["experience"]["jobs"] and other["experience"]["jobs"]:
         cv["experience"]["jobs"] = copy.deepcopy(other["experience"]["jobs"])
         take("experience.jobs")
-    for kind in ("tradeTests", "wpqs", "ibrs"):
-        if not cv[kind] and other[kind]:
+    for kind in ("tradeTests", "wpqs", "ibrs", "education"):
+        if not cv.get(kind) and other.get(kind):
             cv[kind] = copy.deepcopy(other[kind])
             take(kind)
     return {**first, "bfCv": cv, "mobile": mobile, "fields": fields}

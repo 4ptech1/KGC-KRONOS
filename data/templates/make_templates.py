@@ -14,6 +14,8 @@ writes, next to this file:
                           section, a header with a logo and a footer with page numbers
   proposal_template.docx  a technical proposal (Part A) with {{fields}}, repeated rows, a section repeated per item with
                           a repeated row inside it, and an optional section
+  bf_cv_template.docx     a worker's BF CV, with the headings and columns of the one BlueForce prints; unlike the others
+                          it is filled for real, by compiler/kronos_fill.py (D156)
 
 Every name, number and price is invented. The workbooks hold each formula's value as Excel would have saved it, worked
 out here, so a reader that takes "the last values saved by Excel" finds them. The files are the same on every run: fixed
@@ -38,7 +40,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # noqa: 
 from openpyxl.worksheet.pagebreak import Break  # noqa: E402
 
 FILES = ("wps_form.xlsx", "wps_form_b.xlsx", "estimation.xlsx", "enquiry_register.xlsx", "estimate_template.docx",
-         "proposal_template.docx")
+         "proposal_template.docx", "bf_cv_template.docx")
 ZIP_DATE = (2026, 11, 20, 0, 0, 0)
 CORE = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
         '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
@@ -949,8 +951,46 @@ def proposal_template():
     return docx("Technical proposal (look-alike)", "".join(body), header, footer_with("QF-DM-009 Rev 1"))
 
 
+def bf_cv_template():
+    """The BF CV as a Word file (D156): each table's last row repeats; Skills, WPQ and IBR can be left out."""
+    def listed(title, note, heads, fields, widths):
+        return [para(run(title), style="Heading1"), para("{{%s}}" % note),
+                table([heads, ["{{%s}}" % f for f in fields]], widths)]
+
+    body = [
+        para(run("{{Kind}}", bold=True, size=24), run("    {{Bfid}}")),
+        para(run("{{Name}}", bold=True, size=36)),
+        para("{{Headline}}"),
+        para(run("Personal details"), style="Heading1"),
+        table([["{{Label}}", "{{Value}}"]], [2800, 6800], head_rows=0),
+        marker("{{BEGIN Skills}}"),
+        para(run("Skills"), style="Heading1"),
+        table([["{{Skill}}", "{{Answer}}"]], [2800, 6800], head_rows=0),
+        marker("{{END Skills}}"),
+        *listed("Experience", "ExperienceNote", ["Company", "Role", "Place", "From", "To"],
+                ["Company", "Role", "Place", "From", "To"], [2800, 2000, 2400, 1200, 1200]),
+        marker("{{BEGIN Wpq}}"),
+        *listed("Welder qualifications (WPQ)", "WpqNote",
+                ["Certificate", "Process", "Position", "Base metal", "Thickness", "Valid"],
+                ["WpqNumber", "WpqProcess", "WpqPosition", "WpqMetal", "WpqThickness", "WpqValid"],
+                [2000, 1100, 1700, 1900, 1300, 1600]),
+        marker("{{END Wpq}}"),
+        *listed("Trade test certificates", "TtNote", ["Certificate", "Issued by", "Issued", "Valid"],
+                ["TtNumber", "TtBy", "TtIssued", "TtValid"], [2600, 3200, 1600, 2200]),
+        marker("{{BEGIN Ibr}}"),
+        *listed("IBR certificates", "IbrNote", ["Certificate", "Issued by", "Issued", "Valid"],
+                ["IbrNumber", "IbrBy", "IbrIssued", "IbrValid"], [2600, 3200, 1600, 2200]),
+        marker("{{END Ibr}}"),
+        *listed("ID documents", "IdNote", ["Document", "Number", "Valid until"], ["Document", "Number", "Until"],
+                [3200, 3800, 2600]),
+        para("{{Foot}}"),
+    ]
+    return docx("BF CV template", "".join(body), header_with("BlueForce"), footer_with("BF CV"))
+
+
 BUILDERS = {"wps_form.xlsx": wps_form, "wps_form_b.xlsx": wps_form_b, "estimation.xlsx": estimation, "enquiry_register.xlsx": enquiry_register,
-            "estimate_template.docx": estimate_template, "proposal_template.docx": proposal_template}
+            "estimate_template.docx": estimate_template, "proposal_template.docx": proposal_template,
+            "bf_cv_template.docx": bf_cv_template}
 
 
 def build(name):
